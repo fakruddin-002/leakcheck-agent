@@ -1,0 +1,16 @@
+# Secret keys & local settings (NEVER upload these!)
+.env
+.env.*
+!.env.example
+
+# Python virtual environment & auto-generated cache files
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# macOS hidden folder files
+.DS_Store
+
+# Temporary logs
+*.log
