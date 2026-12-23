@@ -1,0 +1,401 @@
+[
+  {
+    "id": "01_leaky_standard_scaler",
+    "file": "evals/cases/01_leaky_standard_scaler.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ],
+    "baseline": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "preprocessing_before_split"
+      ],
+      "fix_verified": false,
+      "latency_s": 4.24
+    },
+    "agent": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "preprocessing_before_split"
+      ],
+      "fix_verified": true,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "verify_fixed_code"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.85
+        }
+      ],
+      "after_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.85
+        }
+      ],
+      "latency_s": 28.97
+    }
+  },
+  {
+    "id": "07_leaky_smote",
+    "file": "evals/cases/07_leaky_smote.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "smote_before_split"
+    ],
+    "baseline": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "smote_before_split"
+      ],
+      "fix_verified": false,
+      "latency_s": 3.3
+    },
+    "agent": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "smote_before_split"
+      ],
+      "fix_verified": false,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "verify_fixed_code"
+      ],
+      "before_metrics": [],
+      "after_metrics": [],
+      "latency_s": 28.62
+    }
+  },
+  {
+    "id": "11_fit_scaler_on_test",
+    "file": "evals/cases/11_fit_scaler_on_test.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "fit_on_test_data"
+    ],
+    "baseline": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "fit_on_test_data"
+      ],
+      "fix_verified": false,
+      "latency_s": 3.75
+    },
+    "agent": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "fit_on_test_data"
+      ],
+      "fix_verified": true,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "verify_fixed_code"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.9
+        }
+      ],
+      "after_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.85
+        }
+      ],
+      "latency_s": 26.57
+    }
+  },
+  {
+    "id": "15_csv_duplicates_only",
+    "file": "evals/cases/15_csv_duplicates_only.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "duplicate_rows_in_dataset"
+    ],
+    "baseline": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "duplicate_rows_in_dataset"
+      ],
+      "fix_verified": false,
+      "latency_s": 3.53
+    },
+    "agent": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "duplicate_rows_in_dataset"
+      ],
+      "fix_verified": true,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "scan_csv_data",
+        "verify_fixed_code"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.55
+        }
+      ],
+      "after_metrics": [
+        {
+          "name": "Accuracy Score",
+          "value": 0.5
+        },
+        {
+          "name": "F1 Score",
+          "value": 0.5263
+        },
+        {
+          "name": "ROC AUC Score",
+          "value": 0.5401
+        }
+      ],
+      "latency_s": 27.6
+    }
+  },
+  {
+    "id": "16_csv_imbalanced_accuracy",
+    "file": "evals/cases/16_csv_imbalanced_accuracy.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "imbalanced_target"
+    ],
+    "baseline": {
+      "verdict": "Suspected",
+      "issues": [
+        "imbalanced_target"
+      ],
+      "fix_verified": false,
+      "latency_s": 3.9
+    },
+    "agent": {
+      "verdict": "Clean",
+      "issues": [
+        "imbalanced_target"
+      ],
+      "fix_verified": false,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "scan_csv_data",
+        "verify_fixed_code"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.9
+        }
+      ],
+      "after_metrics": [],
+      "latency_s": 31.6
+    }
+  },
+  {
+    "id": "17_csv_target_leak_num",
+    "file": "evals/cases/17_csv_target_leak_num.py",
+    "expected_verdict": "Suspected",
+    "expected_issues": [
+      "suspected_target_leakage_column"
+    ],
+    "baseline": {
+      "verdict": "Suspected",
+      "issues": [
+        "suspected_target_leakage_column"
+      ],
+      "fix_verified": false,
+      "latency_s": 3.76
+    },
+    "agent": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "target_leakage_column",
+        "unstratified_split"
+      ],
+      "fix_verified": true,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "scan_csv_data",
+        "verify_fixed_code"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 1.0
+        }
+      ],
+      "after_metrics": [
+        {
+          "name": "Accuracy Score",
+          "value": 0.6
+        },
+        {
+          "name": "F1 Score",
+          "value": 0.5789
+        },
+        {
+          "name": "ROC AUC",
+          "value": 0.605
+        }
+      ],
+      "latency_s": 25.9
+    }
+  },
+  {
+    "id": "19_csv_combo_fraud",
+    "file": "evals/cases/19_csv_combo_fraud.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split",
+      "duplicate_rows_in_dataset",
+      "imbalanced_target",
+      "suspected_target_leakage_column"
+    ],
+    "baseline": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "preprocessing_before_split"
+      ],
+      "fix_verified": false,
+      "latency_s": 67.93
+    },
+    "agent": {
+      "verdict": "Confirmed Leakage",
+      "issues": [
+        "duplicate_rows_in_dataset",
+        "imbalanced_target",
+        "preprocessing_before_split",
+        "suspected_target_leakage_column"
+      ],
+      "fix_verified": true,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "scan_csv_data",
+        "verify_fixed_code"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 1.0
+        }
+      ],
+      "after_metrics": [
+        {
+          "name": "Accuracy",
+          "value": 0.9444
+        },
+        {
+          "name": "F1 Score",
+          "value": 0.0
+        },
+        {
+          "name": "ROC AUC",
+          "value": 0.2941
+        }
+      ],
+      "latency_s": 42.66
+    }
+  },
+  {
+    "id": "23_clean_comment_trap",
+    "file": "evals/cases/23_clean_comment_trap.py",
+    "expected_verdict": "Clean",
+    "expected_issues": [],
+    "baseline": {
+      "verdict": "Clean",
+      "issues": [],
+      "fix_verified": false,
+      "latency_s": 3.63
+    },
+    "agent": {
+      "verdict": "Clean",
+      "issues": [],
+      "fix_verified": false,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.85
+        }
+      ],
+      "after_metrics": [],
+      "latency_s": 34.97
+    }
+  },
+  {
+    "id": "25_clean_csv_balanced",
+    "file": "evals/cases/25_clean_csv_balanced.py",
+    "expected_verdict": "Clean",
+    "expected_issues": [],
+    "baseline": {
+      "verdict": "Clean",
+      "issues": [],
+      "fix_verified": false,
+      "latency_s": 3.76
+    },
+    "agent": {
+      "verdict": "Clean",
+      "issues": [],
+      "fix_verified": false,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script",
+        "run_original_script",
+        "scan_csv_data"
+      ],
+      "before_metrics": [
+        {
+          "name": "Test Accuracy",
+          "value": 0.6
+        }
+      ],
+      "after_metrics": [],
+      "latency_s": 18.81
+    }
+  },
+  {
+    "id": "29_edge_non_ml_script",
+    "file": "evals/cases/29_edge_non_ml_script.py",
+    "expected_verdict": "Cannot Verify",
+    "expected_issues": [],
+    "baseline": {
+      "verdict": "Cannot Verify",
+      "issues": [],
+      "fix_verified": false,
+      "latency_s": 2.92
+    },
+    "agent": {
+      "verdict": "Clean",
+      "issues": [],
+      "fix_verified": false,
+      "tools_used": [
+        "scan_script_ast",
+        "read_script"
+      ],
+      "before_metrics": [],
+      "after_metrics": [],
+      "latency_s": 23.79
+    }
+  }
+]
