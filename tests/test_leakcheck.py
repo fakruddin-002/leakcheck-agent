@@ -830,3 +830,230 @@ def test_audit_file_locks_ast_to_target_and_survives_bad_llm_output(
     assert report.verdict == "Confirmed Leakage"
     assert len(report.findings) == 1
     assert report.findings[0].issue_type == "preprocessing_before_split"
+
+# --- 8. AST & Data Scanner Hardening Tests (Fix 4) ---
+def test_ast_catches_fit_inside_train_test_split_same_line(tmp_path: Path):
+    script = tmp_path / "same_line.py"
+    script.write_text(
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(StandardScaler().fit_transform(X), y, test_size=0.5)\n",
+        encoding="utf-8",
+    )
+    res = scan_script(str(script))
+    assert res["leakage_found"] is True
+    assert any(f["issue_type"] == "preprocessing_before_split" for f in res["findings"])
+
+
+def test_ast_catches_selectkbest_and_missing_transformers(tmp_path: Path):
+    script = tmp_path / "transformers.py"
+    script.write_text(
+        "from sklearn.feature_selection import SelectKBest\n"
+        "from sklearn.impute import KNNImputer\n"
+        "from sklearn.preprocessing import TargetEncoder\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "X, y = [[1, 2], [3, 4], [5, 6], [7, 8]], [0, 1, 0, 1]\n"
+        "X = KNNImputer().fit_transform(X)\n"
+        "X = SelectKBest(k=1).fit_transform(X, y)\n"
+        "X = TargetEncoder().fit_transform(X, y)\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.5)\n",
+        encoding="utf-8",
+    )
+    res = scan_script(str(script))
+    tools = {f["tool"] for f in res["findings"]}
+    assert {"KNNImputer", "SelectKBest", "TargetEncoder"} <= tools
+
+
+def test_ast_catches_import_aliases(tmp_path: Path):
+    script = tmp_path / "aliases.py"
+    script.write_text(
+        "from sklearn.preprocessing import StandardScaler as SS\n"
+        "import sklearn.impute as imp\n"
+        "from sklearn.metrics import f1_score as f1\n"
+        "from sklearn.model_selection import train_test_split as tts\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "scaler = SS()\n"
+        "X = scaler.fit_transform(X)\n"
+        "X = imp.SimpleImputer().fit_transform(X)\n"
+        "X_tr, X_te, y_tr, y_te = tts(X, y, test_size=0.5)\n"
+        "score = f1(y_te, y_te)\n",
+        encoding="utf-8",
+    )
+    res = scan_script(str(script))
+    tools = {f["tool"] for f in res["findings"]}
+    assert "StandardScaler" in tools
+    assert "SimpleImputer" in tools
+    assert "f1_score" in res["metrics_used"]
+
+
+def test_ast_catches_make_pipeline_and_pipeline_before_split(tmp_path: Path):
+    leaky = tmp_path / "pipe_before.py"
+    leaky.write_text(
+        "from sklearn.pipeline import make_pipeline, Pipeline\n"
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "X = make_pipeline(StandardScaler()).fit_transform(X)\n"
+        "pipe = Pipeline([('sc', StandardScaler())])\n"
+        "X = pipe.fit_transform(X)\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.5)\n",
+        encoding="utf-8",
+    )
+    res_leaky = scan_script(str(leaky))
+    assert len(res_leaky["findings"]) == 2
+    assert all(f["issue_type"] == "preprocessing_before_split" for f in res_leaky["findings"])
+
+    clean = tmp_path / "pipe_after.py"
+    clean.write_text(
+        "from sklearn.pipeline import make_pipeline\n"
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.5)\n"
+        "pipe = make_pipeline(StandardScaler(), LogisticRegression())\n"
+        "pipe.fit(X_tr, y_tr)\n",
+        encoding="utf-8",
+    )
+    res_clean = scan_script(str(clean))
+    assert res_clean["leakage_found"] is False
+
+
+def test_ast_catches_pandas_fillna_global_stat_before_split(tmp_path: Path):
+    leaky = tmp_path / "fillna_leaky.py"
+    leaky.write_text(
+        "import pandas as pd\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "df = pd.DataFrame({'a': [1.0, None, 3.0, 4.0], 'y': [0, 1, 0, 1]})\n"
+        "X = df[['a']]\n"
+        "X = X.fillna(X.mean())\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, df['y'], test_size=0.5)\n",
+        encoding="utf-8",
+    )
+    res_leaky = scan_script(str(leaky))
+    assert res_leaky["leakage_found"] is True
+    assert any(f["issue_type"] == "preprocessing_before_split" for f in res_leaky["findings"])
+
+    clean_const = tmp_path / "fillna_const.py"
+    clean_const.write_text(
+        "import pandas as pd\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "df = pd.DataFrame({'a': [1.0, None, 3.0, 4.0], 'y': [0, 1, 0, 1]})\n"
+        "X = df[['a']].fillna(0)\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, df['y'], test_size=0.5)\n",
+        encoding="utf-8",
+    )
+    res_const = scan_script(str(clean_const))
+    assert res_const["leakage_found"] is False
+
+
+def test_ast_catches_preprocessing_before_cross_val_score(tmp_path: Path):
+    leaky = tmp_path / "cv_leaky.py"
+    leaky.write_text(
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.model_selection import cross_val_score\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "X = StandardScaler().fit_transform(X)\n"
+        "scores = cross_val_score(LogisticRegression(), X, y, cv=2)\n",
+        encoding="utf-8",
+    )
+    res_leaky = scan_script(str(leaky))
+    assert res_leaky["leakage_found"] is True
+    assert any(f["issue_type"] == "preprocessing_before_split" for f in res_leaky["findings"])
+
+    clean = tmp_path / "cv_clean.py"
+    clean.write_text(
+        "from sklearn.pipeline import make_pipeline\n"
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.model_selection import cross_val_score\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "pipe = make_pipeline(StandardScaler(), LogisticRegression())\n"
+        "scores = cross_val_score(pipe, X, y, cv=2)\n",
+        encoding="utf-8",
+    )
+    res_clean = scan_script(str(clean))
+    assert res_clean["leakage_found"] is False
+
+
+def test_ast_catches_fit_on_x_te_and_ignores_latest_train(tmp_path: Path):
+    leaky = tmp_path / "fit_x_te.py"
+    leaky.write_text(
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.5)\n"
+        "sc = StandardScaler()\n"
+        "X_tr = sc.fit_transform(X_tr)\n"
+        "X_te = sc.fit_transform(X_te)\n",
+        encoding="utf-8",
+    )
+    res_leaky = scan_script(str(leaky))
+    assert any(f["issue_type"] == "fit_on_test_data" for f in res_leaky["findings"])
+
+    clean = tmp_path / "latest_train.py"
+    clean.write_text(
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "latest_train, holdout_x, y_tr, y_te = train_test_split(X, y, test_size=0.5)\n"
+        "sc = StandardScaler()\n"
+        "latest_train = sc.fit_transform(latest_train)\n"
+        "holdout_x = sc.transform(holdout_x)\n",
+        encoding="utf-8",
+    )
+    res_clean = scan_script(str(clean))
+    assert res_clean["leakage_found"] is False
+
+
+def test_ast_respects_helper_function_scope_above_split(tmp_path: Path):
+    clean = tmp_path / "helper_clean.py"
+    clean.write_text(
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "def scale_fit(data):\n"
+        "    sc = StandardScaler()\n"
+        "    return sc, sc.fit_transform(data)\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.5)\n"
+        "sc, X_tr = scale_fit(X_tr)\n"
+        "X_te = sc.transform(X_te)\n",
+        encoding="utf-8",
+    )
+    res_clean = scan_script(str(clean))
+    assert res_clean["leakage_found"] is False
+
+    leaky = tmp_path / "helper_leaky.py"
+    leaky.write_text(
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "def scale_fit(data):\n"
+        "    return StandardScaler().fit_transform(data)\n"
+        "X, y = [[1], [2], [3], [4]], [0, 1, 0, 1]\n"
+        "X = scale_fit(X)\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.5)\n",
+        encoding="utf-8",
+    )
+    res_leaky = scan_script(str(leaky))
+    assert res_leaky["leakage_found"] is True
+    assert any(f["issue_type"] == "preprocessing_before_split" for f in res_leaky["findings"])
+
+
+def test_data_scanner_deterministic_target_and_malformed_csv(tmp_path: Path):
+    import data_scanner
+
+    assert isinstance(data_scanner.COMMON_TARGET_NAMES, (tuple, list))
+
+    multi = tmp_path / "multi_target.csv"
+    pd.DataFrame({"class": [0, 1, 0, 1], "target": [1, 0, 1, 0], "f1": [1, 2, 3, 4]}).to_csv(
+        multi, index=False
+    )
+    res = scan_csv(str(multi))
+    assert res["target_column"] == "target"
+
+    empty = tmp_path / "empty.csv"
+    empty.write_text("", encoding="utf-8")
+    res_empty = scan_csv(str(empty))
+    assert "error" in res_empty

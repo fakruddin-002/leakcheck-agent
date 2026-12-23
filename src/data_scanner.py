@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pandas as pd
 
-COMMON_TARGET_NAMES = {
+# Ordered by priority so target inference is deterministic across runs
+COMMON_TARGET_NAMES = (
     "target",
     "label",
     "y",
@@ -13,13 +14,22 @@ COMMON_TARGET_NAMES = {
     "fraud",
     "churn",
     "outcome",
-}
+)
 
 
 def scan_csv(csv_path: str, target_col: str | None = None) -> dict:
     """Inspect a CSV dataset for duplicates, class imbalance, and suspicious target leakage."""
     path = Path(csv_path)
-    df = pd.read_csv(path)
+    try:
+        df = pd.read_csv(path)
+    except (
+        pd.errors.EmptyDataError,
+        pd.errors.ParserError,
+        UnicodeDecodeError,
+        OSError,
+        ValueError,
+    ) as exc:
+        return {"error": f"Failed to parse CSV '{csv_path}': {exc}"}
 
     rows, cols = df.shape
     findings: list[dict] = []
@@ -27,7 +37,7 @@ def scan_csv(csv_path: str, target_col: str | None = None) -> dict:
     if rows == 0 or cols == 0:
         return {"error": f"CSV file is empty: {csv_path}"}
 
-    # 1. Identify target column (use provided name, else infer cautiously)
+    # 1. Identify target column deterministically (explicit name > priority list > last column)
     target_assumed = False
     if target_col is None:
         lower_map = {col.lower(): col for col in df.columns}
@@ -42,7 +52,7 @@ def scan_csv(csv_path: str, target_col: str | None = None) -> dict:
     elif target_col not in df.columns:
         return {"error": f"Target column '{target_col}' not found in {csv_path}."}
 
-    # 2. Check exact duplicate rows (can leak identical samples across train and test)
+    # 2. Check exact duplicate rows (risk of train/test overlap unless deduplicated before split)
     dup_count = int(df.duplicated().sum())
     dup_pct = round(dup_count / rows * 100, 2)
     if dup_count > 0:
@@ -52,12 +62,13 @@ def scan_csv(csv_path: str, target_col: str | None = None) -> dict:
                 "confidence": "Confirmed",
                 "evidence": (
                     f"Found {dup_count} exact duplicate rows ({dup_pct}% of {rows} rows). "
-                    "Random train_test_split can place identical rows in both train and test."
+                    "Unless deduplicated before splitting, random train_test_split can place "
+                    "identical observations in both train and test sets."
                 ),
             }
         )
 
-    # 3. Check class imbalance (for classification targets with 2–10 classes)
+    # 3. Check class imbalance (evaluation warning when accuracy_score is the sole metric)
     unique_targets = int(df[target_col].nunique(dropna=True))
     is_imbalanced = False
     minority_pct = None
@@ -101,9 +112,9 @@ def scan_csv(csv_path: str, target_col: str | None = None) -> dict:
                         "column": str(col),
                         "confidence": "Suspected",
                         "evidence": (
-                            f"Column '{col}' has a {round(abs(float(corr)), 4)} correlation "
-                            f"with target '{target_col}' (>= 0.95 threshold). Verify whether this "
-                            "column is available at prediction time."
+                            f"Column '{col}' has a {round(abs(float(corr)), 4)} linear correlation "
+                            f"with target '{target_col}' (>= 0.95 threshold). Potential leakage risk — "
+                            "verify whether this column is legitimately available at prediction time."
                         ),
                     }
                 )
@@ -123,7 +134,8 @@ def scan_csv(csv_path: str, target_col: str | None = None) -> dict:
                         "confidence": "Suspected",
                         "evidence": (
                             f"Categorical column '{col}' ({n_unique} categories) maps 100% "
-                            f"one-to-one with target '{target_col}'. Verify it is not a post-outcome field."
+                            f"one-to-one with target '{target_col}'. This can be a legitimate strong "
+                            "predictor or a post-outcome leakage field — human review is required."
                         ),
                     }
                 )
