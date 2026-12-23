@@ -1,14 +1,14 @@
 # LeakCheck Agent
 
-**An evidence-first AI agent that audits Python ML pipelines for data leakage, inspects referenced CSV datasets, and verifies fixes inside a sandboxed runner.**
+**An evidence-first AI agent that audits Python ML pipelines for data leakage, inspects referenced CSV datasets, and verifies candidate fixes via deterministic runtime checks.**
 
-Most LLM code reviewers only read code text—they miss hidden dataset bugs and cannot prove their suggested fix even runs. LeakCheck combines deterministic Python scanners (AST + Pandas) with Gemini tool-calling and a security-gated execution sandbox to deliver reproducible **before-vs-after** metric proof.
+Most LLM code reviewers only read code text—they miss hidden dataset bugs and cannot verify whether a suggested fix actually runs or resolves the issue. LeakCheck combines deterministic Python scanners (AST + Pandas) with Gemini tool-calling and a restricted local execution runner to produce reproducible **before-vs-after** metric evidence.
 
 ---
 
 ## Why an Agent Instead of a Plain LLM Prompt?
 
-Evaluated on a **10-case blind stratified benchmark** (`gemini-3.1-flash-lite`) with anonymised CSV filenames (`dataset_01.csv`–`dataset_07.csv`) so the baseline cannot guess dataset issues from file names:
+Evaluated on an author-created **10-case blind stratified synthetic benchmark** (`gemini-3.1-flash-lite`, v2) with anonymised CSV filenames (`dataset_01.csv`–`dataset_07.csv`) so the plain-LLM baseline cannot guess dataset bugs from filenames:
 
 | Metric | Plain Gemini (No Tools) | LeakCheck Agent (5 Tools) |
 | :--- | :---: | :---: |
@@ -20,104 +20,42 @@ Evaluated on a **10-case blind stratified benchmark** (`gemini-3.1-flash-lite`) 
 | **Verified Runnable Fixes** | 0/7 (0.0%) | **7/7 (100.0%)** |
 | **Avg Latency per Audit** | 6.4s | 35.0s |
 
-* **Full Deterministic Benchmark (`evals/eval_scanners.py`):** **30/30 (100.0%)** exact verdicts, **1.000 F1**, **0/6 (0.0%)** false alarms on clean scripts (including comment-decoy traps and refusal edge cases).
-* **Real-World Example (`examples/leaky_fraud_model.py`):** Exposed a fraud model reporting fake **`1.0000` Test Accuracy**; after removing pre-split scaling, 25 duplicate rows, and the suspected `post_audit_refund` leakage column, verified performance dropped to **`0.9368` Accuracy**, **`0.0000` F1 Score**, and **`0.3614` ROC AUC**.
+- **Deterministic Scanner Suite (`evals/eval_scanners.py`, v2 synthetic suite):** **30/30 (100.0%)** exact verdicts, **1.000 F1**, **0/6 (0.0%)** false alarms on clean scripts (including comment-decoy traps and refusal edge cases).
+- **Worked Example (`examples/leaky_fraud_model.py`):** Exposed a fraud model reporting inflated **`1.0000` Test Accuracy**; after removing pre-split scaling, 25 duplicate rows, and the suspected `post_audit_refund` column, verified performance dropped to **`0.9368` Accuracy**, **`0.0000` F1 Score**, and **`0.3614` ROC AUC**.
 
-### Key Engineering Lesson (v1 → v2 Iteration)
-In our v1 evaluation, the agent scored 7/10 exact verdicts (`0.857` F1) due to LLM schema drift (renaming issue labels and overriding tool findings), while the baseline cheated off descriptive CSV filenames (`dup_only.csv`, `leak_num.csv`). For v2, we:
-1. Locked `verdict`, `before_metrics`, `after_metrics`, and `fix_verified` deterministically in Python while constraining LLM findings to a strict Pydantic `Literal` enum.
-2. Anonymised all benchmark CSVs and script paths for a true blind evaluation.
+> **Benchmark Caveat:** The v2 10-case and 30-case suites are synthetic benchmarks designed around the leakage patterns LeakCheck targets; they do not measure performance on arbitrary production codebases or unseen leakage classes.
+
+### Key Engineering Lessons (v1 → Hardened v2)
+1. **Deterministic authority over LLM prose:** In v1, the agent scored 7/10 exact verdicts (`0.857` F1) due to LLM schema drift. Verdicts, findings, before/after metrics, and fix verification are now locked deterministically in Python—Gemini cannot invent or drop scanner findings.
+2. **Real fix verification:** `verify_fixed_code` inspects `train_test_split()` at runtime to confirm non-zero split execution, printed metrics, genuine AST changes, zero train/test duplicate row overlap, removal of suspected leakage columns from features, and imbalance-appropriate metrics.
+3. **Domain precision:** Class imbalance is classified as an **`Evaluation Warning`** (not data leakage) and only fires when `accuracy_score` is the sole metric. Pre-split deduplication (`df = df.drop_duplicates()` or `inplace=True`) suppresses duplicate-row leakage alarms.
 
 ---
 
 ## What It Detects
 
-1. **Preprocessing Before Split (`preprocessing_before_split`)** — `StandardScaler`, `MinMaxScaler`, `SimpleImputer`, `TfidfVectorizer`, `PCA`, etc. fitted before `train_test_split()`.
-2. **Oversampling Before Split (`smote_before_split`)** — `SMOTE`, `ADASYN`, `BorderlineSMOTE`, `RandomOverSampler` applied prior to splitting.
-3. **Fitting on Test Data (`fit_on_test_data`)** — `.fit()` or `.fit_transform()` mistakenly called on test variables instead of `.transform()`.
-4. **Dataset-Level Leakage (`duplicate_rows_in_dataset`, `suspected_target_leakage_column`)** — exact duplicate rows leaking across splits, plus high-correlation (`>= 0.95`) or 1-to-1 categorical columns flagged strictly as **`Suspected`** for human review.
-5. **Misleading Metrics on Imbalanced Targets (`imbalanced_target`)** — detects `<20%` minority class targets paired with plain `accuracy_score`.
+1. **Preprocessing Before Split (`preprocessing_before_split`)** — scikit-learn transformers (`StandardScaler`, `MinMaxScaler`, `SimpleImputer`, `KNNImputer`, `SelectKBest`, `TargetEncoder`, `ColumnTransformer`, `TfidfVectorizer`, `PCA`, etc.), `Pipeline`/`make_pipeline`, import aliases, same-line calls inside `train_test_split(...)`, preprocessing before `cross_val_score`/`cross_validate`, same-file helper functions, and pandas global-stat imputation (e.g., `X.fillna(X.mean())`).
+2. **Oversampling Before Split (`smote_before_split`)** — `SMOTE`, `BorderlineSMOTE`, `ADASYN`, `RandomOverSampler`, `RandomUnderSampler`, `SMOTETomek`, and `SMOTEENN` fitted before splitting.
+3. **Fitting on Test Data (`fit_on_test_data`)** — `.fit()`, `.fit_transform()`, or `.fit_resample()` called on test-split variables (tracked via `train_test_split` unpacking and token-based names such as `X_test`, `X_te`, `X_val`, `X_holdout`).
+4. **Dataset-Level Risks (`duplicate_rows_in_dataset`, `suspected_target_leakage_column`)** — exact duplicate rows when no pre-split deduplication is present, plus high linear correlation (`>= 0.95`) or 1-to-1 low-cardinality categorical mappings flagged strictly as **`Suspected`** for human review.
+5. **Misleading Metrics on Imbalanced Targets (`imbalanced_target` → `Evaluation Warning`)** — `<20%` minority class targets evaluated solely with `accuracy_score`.
+
+**Deterministic Verdicts:** `Confirmed Leakage` · `Suspected` · `Evaluation Warning` · `Clean` · `Cannot Verify`
 
 ---
 
-## Architecture & Security Guardrails
+## Architecture
 
 ```text
 User Script (.py)
    │
    ▼
-LeakCheck Agent (src/agent.py) ──► Gemini Tool-Calling Loop
-   ├── 1. scan_script_ast      (src/ast_scanner.py)   -> Line-exact AST analysis
-   ├── 2. read_script          (src/agent.py)         -> Path-restricted numbered source
-   ├── 3. scan_csv_data        (src/data_scanner.py)  -> Duplicates, imbalance, leakage cols
-   ├── 4. run_original_script  (src/script_runner.py) -> Sandboxed 'before' metrics
-   └── 5. verify_fixed_code    (src/script_runner.py) -> Temp-dir execution + AST re-scan
+LeakCheck Agent (src/agent.py) ──► Gemini Tool-Calling Loop (validated args + target lock)
+   ├── 1. scan_script_ast      (src/ast_scanner.py)   -> Scope- & alias-aware AST leakage scan
+   ├── 2. read_script          (src/agent.py)         -> Path-restricted source (untrusted-data framing)
+   ├── 3. scan_csv_data        (src/data_scanner.py)  -> Duplicates, imbalance & suspected leakage cols
+   ├── 4. run_original_script  (src/script_runner.py) -> Restricted subprocess 'before' metrics
+   └── 5. verify_fixed_code    (src/script_runner.py) -> Temp-dir run + runtime split check + AST re-scan
    │
    ▼
-Deterministic Verdict Lock + Structured JSON Report (CLI & Streamlit UI)
-```
-
-**Sandbox Safety Gates (`src/script_runner.py`):**
-* **AST Import Allowlist:** Permits only safe ML/math libraries (`sklearn`, `pandas`, `numpy`, `imblearn`, `scipy`, etc.); blocks `os`, `subprocess`, `requests`, etc. before execution.
-* **Write & Eval Blocking:** Blocks `eval`, `exec`, `open`, `.to_csv()`, `.unlink()`, and OS methods so candidate fixes cannot modify local files.
-* **Secret Stripping:** Clears `GEMINI_API_KEY` from the child process environment.
-* **Hard Timeouts & Path Locking:** Enforces a 15s execution timeout and blocks parent-directory traversal (`../`) or `.env` access.
-
----
-
-## Quickstart
-
-```bash
-# 1. Clone and create virtual environment
-git clone [https://github.com/fakruddin-002/leakcheck-agent.git](https://github.com/fakruddin-002/leakcheck-agent.git)
-cd leakcheck-agent
-python3 -m venv .venv
-source .venv/bin/activate
-
-# 2. Install dependencies
-pip install -r requirements.txt
-
-# 3. Configure Gemini API key (never commit .env)
-echo 'GEMINI_API_KEY="your_api_key_here"' > .env
-echo 'GEMINI_MODEL="gemini-3.1-flash-lite"' >> .env
-
-# 4. Run the Streamlit Web UI
-streamlit run app.py
-
-# Or run from the CLI
-python src/agent.py examples/leaky_fraud_model.py
-```
-
-### Run Tests & Benchmarks (Zero API Cost)
-```bash
-# 13 unit & security guardrail tests
-pytest -v
-
-# 30-case deterministic scanner benchmark
-python evals/eval_scanners.py
-
-# Head-to-head Baseline vs. Agent comparison (uses Gemini API)
-python evals/eval_compare.py --fresh
-```
-
----
-
-## Project Structure
-
-```text
-leakcheck-agent/
-├── app.py                  # Streamlit web UI (Live Auditor + Scorecard tabs)
-├── src/
-│   ├── agent.py            # Multi-tool Gemini agent with deterministic verdict locking
-│   ├── ast_scanner.py      # Python AST code-level leakage detector
-│   ├── data_scanner.py     # Pandas CSV duplicate, imbalance & target-leakage scanner
-│   └── script_runner.py    # AST-gated sandboxed runner with timeouts & secret stripping
-├── evals/
-│   ├── build_eval_suite.py # Generates 30 benchmark cases + anonymised CSVs
-│   ├── eval_scanners.py    # Deterministic 30-case evaluator
-│   ├── eval_compare.py     # Plain Gemini vs. LeakCheck Agent benchmark harness
-│   └── scorecard.md        # Reproducible v2 comparison scorecard
-├── tests/
-│   └── test_leakcheck.py   # 13 pytest unit and security guardrail tests
-└── examples/               # Sample leaky & clean ML scripts + fraud dataset
-```
+Authoritative Deterministic Findings & Verdict + Structured JSON Report (CLI & Streamlit UI)
