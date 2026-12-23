@@ -1,0 +1,2 @@
+google-genai>=3.11.1
+python-dotenv>=1.2.4
