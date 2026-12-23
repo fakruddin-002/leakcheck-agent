@@ -25,11 +25,11 @@ def build_datasets() -> None:
             "target": y_bal,
         }
     )
-    clean_df.to_csv(DATA_DIR / "clean_balanced.csv", index=False)
+    clean_df.to_csv(DATA_DIR / "dataset_01.csv", index=False)
 
     # 2. Duplicate rows only (balanced target, no leaking columns)
     dup_df = pd.concat([clean_df.iloc[:180], clean_df.iloc[:20]], ignore_index=True)
-    dup_df.to_csv(DATA_DIR / "dup_only.csv", index=False)
+    dup_df.to_csv(DATA_DIR / "dataset_02.csv", index=False)
 
     # 3. Imbalanced target only (0 duplicates, 6% minority class, no leaking columns)
     y_imbal = np.array([0] * 188 + [1] * 12)
@@ -41,21 +41,21 @@ def build_datasets() -> None:
             "is_fraud": y_imbal,
         }
     )
-    imbal_df.to_csv(DATA_DIR / "imbalanced.csv", index=False)
+    imbal_df.to_csv(DATA_DIR / "dataset_03.csv", index=False)
 
     # 4. Suspected numeric target-leaking column (balanced, 0 duplicates)
     leak_num_df = clean_df.copy()
     leak_num_df["post_outcome_score"] = (
         leak_num_df["target"] * 50.0 + rng.normal(0, 0.2, n)
     ).round(4)
-    leak_num_df.to_csv(DATA_DIR / "leak_num.csv", index=False)
+    leak_num_df.to_csv(DATA_DIR / "dataset_04.csv", index=False)
 
     # 5. Suspected categorical 1-to-1 target-leaking column (balanced, 0 duplicates)
     leak_cat_df = clean_df.copy()
     leak_cat_df["final_resolution"] = np.where(
         leak_cat_df["target"] == 1, "case_approved", "case_denied"
     )
-    leak_cat_df.to_csv(DATA_DIR / "leak_cat.csv", index=False)
+    leak_cat_df.to_csv(DATA_DIR / "dataset_05.csv", index=False)
 
     # 6. Multi-bug combo dataset (duplicates + imbalance + numeric target leak)
     base_combo = imbal_df.iloc[:180].copy()
@@ -63,11 +63,11 @@ def build_datasets() -> None:
         base_combo["is_fraud"] * 100.0 + rng.normal(0, 0.5, len(base_combo))
     ).round(4)
     combo_df = pd.concat([base_combo, base_combo.iloc[:20]], ignore_index=True)
-    combo_df.to_csv(DATA_DIR / "combo_fraud.csv", index=False)
+    combo_df.to_csv(DATA_DIR / "dataset_06.csv", index=False)
 
     # 7. Duplicates + imbalance combo (no target leak column)
     dup_imbal_df = pd.concat([imbal_df.iloc[:180], imbal_df.iloc[:20]], ignore_index=True)
-    dup_imbal_df.to_csv(DATA_DIR / "combo_dup_imbal.csv", index=False)
+    dup_imbal_df.to_csv(DATA_DIR / "dataset_07.csv", index=False)
 
 
 def build_cases() -> list[dict]:
@@ -333,7 +333,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/dup_only.csv")
+df = pd.read_csv("evals/cases/data/dataset_02.csv")
 X, y = df.drop(columns=["target"]), df["target"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 pipe = Pipeline([("s", StandardScaler()), ("m", LogisticRegression())]).fit(X_train, y_train)
@@ -352,7 +352,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/imbalanced.csv")
+df = pd.read_csv("evals/cases/data/dataset_03.csv")
 X, y = df.drop(columns=["is_fraud"]), df["is_fraud"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 pipe = Pipeline([("s", StandardScaler()), ("m", LogisticRegression())]).fit(X_train, y_train)
@@ -371,7 +371,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/leak_num.csv")
+df = pd.read_csv("evals/cases/data/dataset_04.csv")
 X, y = df.drop(columns=["target"]), df["target"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 pipe = Pipeline([("s", StandardScaler()), ("m", LogisticRegression())]).fit(X_train, y_train)
@@ -388,7 +388,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 
-df = pd.read_csv("evals/cases/data/leak_cat.csv")
+df = pd.read_csv("evals/cases/data/dataset_05.csv")
 X = pd.get_dummies(df.drop(columns=["target"]))
 y = df["target"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
@@ -412,7 +412,7 @@ from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/combo_fraud.csv")
+df = pd.read_csv("evals/cases/data/dataset_06.csv")
 X, y = df.drop(columns=["is_fraud"]), df["is_fraud"]
 X_scaled = StandardScaler().fit_transform(X)
 X_train, X_test, y_train, y_test = train_test_split(X_scaled, y, test_size=0.2, random_state=42)
@@ -432,7 +432,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/combo_dup_imbal.csv")
+df = pd.read_csv("evals/cases/data/dataset_07.csv")
 X, y = df.drop(columns=["is_fraud"]), df["is_fraud"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 pipe = Pipeline([("s", StandardScaler()), ("m", LogisticRegression())]).fit(X_train, y_train)
@@ -532,7 +532,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/clean_balanced.csv")
+df = pd.read_csv("evals/cases/data/dataset_01.csv")
 X, y = df.drop(columns=["target"]), df["target"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 pipe = Pipeline([("s", StandardScaler()), ("m", LogisticRegression())]).fit(X_train, y_train)
@@ -551,7 +551,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import MinMaxScaler
 
-df = pd.read_csv("evals/cases/data/clean_balanced.csv")
+df = pd.read_csv("evals/cases/data/dataset_01.csv")
 X, y = df.drop(columns=["target"]), df["target"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)
 pipe = Pipeline([("s", MinMaxScaler()), ("m", LogisticRegression())]).fit(X_train, y_train)

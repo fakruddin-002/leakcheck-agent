@@ -4,7 +4,7 @@ from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/combo_fraud.csv")
+df = pd.read_csv("evals/cases/data/dataset_06.csv")
 X, y = df.drop(columns=["is_fraud"]), df["is_fraud"]
 X_scaled = StandardScaler().fit_transform(X)
 X_train, X_test, y_train, y_test = train_test_split(X_scaled, y, test_size=0.2, random_state=42)

@@ -3,7 +3,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 
-df = pd.read_csv("evals/cases/data/leak_cat.csv")
+df = pd.read_csv("evals/cases/data/dataset_05.csv")
 X = pd.get_dummies(df.drop(columns=["target"]))
 y = df["target"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)

@@ -21,6 +21,17 @@ PROJECT_ROOT = Path.cwd().resolve()
 MAX_TOOL_ROUNDS = 8
 API_TIMEOUT_SECONDS = 45.0
 
+CanonicalIssueType = Literal[
+    "preprocessing_before_split",
+    "smote_before_split",
+    "fit_on_test_data",
+    "duplicate_rows_in_dataset",
+    "imbalanced_target",
+    "suspected_target_leakage_column",
+]
+
+VerdictType = Literal["Confirmed Leakage", "Clean", "Suspected", "Cannot Verify"]
+
 
 # --- 1. Strict output blueprints (Pydantic) ---
 class MetricItem(BaseModel):
@@ -29,7 +40,9 @@ class MetricItem(BaseModel):
 
 
 class Finding(BaseModel):
-    issue_type: str = Field(description="Short snake_case name of the issue")
+    issue_type: CanonicalIssueType = Field(
+        description="Exact canonical issue_type from tool output"
+    )
     confidence: Literal["Confirmed", "Suspected"] = Field(
         description="Confirmed for code/duplicate/imbalance issues; Suspected for correlated columns"
     )
@@ -41,16 +54,16 @@ class Finding(BaseModel):
 class AgentSummary(BaseModel):
     """Compact schema returned by Gemini (avoids re-escaping large code blocks in JSON)."""
 
-    verdict: Literal["Confirmed Leakage", "Clean", "Suspected", "Cannot Verify"]
+    verdict: VerdictType
     summary: str = Field(description="3-4 plain-English sentences summarizing findings and score change")
     findings: list[Finding]
 
 
 class AuditReport(BaseModel):
-    """Full final report combining Gemini's analysis with exact tool-captured metrics/code."""
+    """Full final report combining Gemini's analysis with deterministic verdicts and tool metrics."""
 
     file: str
-    verdict: Literal["Confirmed Leakage", "Clean", "Suspected", "Cannot Verify"]
+    verdict: VerdictType
     summary: str
     findings: list[Finding]
     before_metrics: list[MetricItem]
@@ -238,19 +251,20 @@ TOOL_DECLARATIONS = [
 SYSTEM_INSTRUCTION = """You are LeakCheck, an evidence-first ML Data Leakage Auditor.
 Follow this workflow (call independent tools together in the same turn whenever possible):
 1. Call scan_script_ast and read_script together on the target file.
-2. If either returns an error (missing file, blocked path, syntax error), stop immediately and set verdict='Cannot Verify'.
+2. If either returns an error OR scan_script_ast shows train_test_split_line=null and csv_files_referenced=[], stop immediately and set verdict='Cannot Verify' with findings=[].
 3. Next, call run_original_script (and scan_csv_data in the same turn if csv_files_referenced is non-empty).
-4. If ANY confirmed or suspected leakage/evaluation issues are found:
+4. If ANY confirmed or suspected issue is returned by scan_script_ast or scan_csv_data:
    - Write a complete fixed version of the script that:
      a) Removes exact duplicate rows (df.drop_duplicates()) before splitting if duplicates were found.
-     b) Drops suspected target-leaking columns ONLY as an experimental check (and clearly state in summary that human review is needed to confirm the column is post-outcome).
-     c) Splits with train_test_split(..., stratify=y) BEFORE any preprocessing or SMOTE, and wraps scalers/preprocessors inside a scikit-learn Pipeline.
-     d) Prints clear 'Metric Name: 0.1234' lines — including F1 Score and ROC AUC if the target is imbalanced.
+     b) Drops suspected target-leaking columns ONLY as an experimental check (and clearly note in summary that human review is required).
+     c) Splits with train_test_split(..., stratify=y) BEFORE any preprocessing or resampling.
+     d) Wraps scalers/imputers inside sklearn.pipeline.Pipeline. For SMOTE/resamplers, either call fit_resample(X_train, y_train) AFTER train_test_split or use imblearn.pipeline.Pipeline (never put SMOTE inside sklearn.pipeline.Pipeline).
+     e) Prints clear 'Metric Name: 0.1234' lines — including F1 Score and ROC AUC if the target is imbalanced.
    - Call verify_fixed_code with your fixed script. If it returns an error or AST leakage, revise and retry once.
-5. Strict truth rules:
-   - Never invent metric numbers or line numbers; copy them strictly from tool outputs.
-   - Keep suspicious high-correlation columns marked confidence='Suspected'.
-   - If no code or data issues exist, do NOT invent a fix; set verdict='Clean'."""
+5. Strict schema & truth rules:
+   - Report ONLY issues explicitly returned by scan_script_ast and scan_csv_data, using their exact issue_type names. Never invent extra issue types.
+   - Set confidence='Suspected' for suspected_target_leakage_column and 'Confirmed' for all other issue types.
+   - Never invent metric numbers or line numbers; copy them strictly from tool outputs."""
 
 
 def build_client() -> genai.Client:
@@ -265,6 +279,34 @@ def build_client() -> genai.Client:
             ),
         )
     )
+
+
+def derive_verdict(ast_result: dict | None, csv_results: list[dict]) -> VerdictType:
+    """Deterministically derive the final verdict from tool outputs (no LLM guesswork)."""
+    if not ast_result or "error" in ast_result:
+        return "Cannot Verify"
+    if ast_result.get("train_test_split_line") is None and not ast_result.get("csv_files_referenced"):
+        return "Cannot Verify"
+    if any("error" in res for res in csv_results):
+        return "Cannot Verify"
+
+    has_confirmed = bool(ast_result.get("findings")) or any(
+        f.get("confidence") == "Confirmed"
+        for res in csv_results
+        for f in res.get("findings", [])
+    )
+    if has_confirmed:
+        return "Confirmed Leakage"
+
+    has_suspected = any(
+        f.get("confidence") == "Suspected"
+        for res in csv_results
+        for f in res.get("findings", [])
+    )
+    if has_suspected:
+        return "Suspected"
+
+    return "Clean"
 
 
 def summarize_tool_output(name: str, output: dict) -> str:
@@ -294,6 +336,9 @@ def audit_file(file_path: str) -> AuditReport:
     client = build_client()
 
     used_tools: list[str] = []
+    ast_result: dict | None = None
+    csv_results: list[dict] = []
+    scanned_csvs: set[str] = set()
     before_metrics: dict[str, float] = {}
     after_metrics: dict[str, float] = {}
     fix_verified = False
@@ -335,7 +380,13 @@ def audit_file(file_path: str) -> AuditReport:
             print(f"          Result -> {summarize_tool_output(step.name, output)}", flush=True)
 
             # Capture exact tool-verified facts directly in Python
-            if step.name == "run_original_script" and output.get("ok"):
+            if step.name == "scan_script_ast":
+                ast_result = output
+            elif step.name == "scan_csv_data":
+                csv_results.append(output)
+                if "csv_path" in args:
+                    scanned_csvs.add(args["csv_path"])
+            elif step.name == "run_original_script" and output.get("ok"):
                 before_metrics = output.get("parsed_metrics", {})
             elif step.name == "verify_fixed_code" and output.get("fix_verified"):
                 fix_verified = True
@@ -351,7 +402,6 @@ def audit_file(file_path: str) -> AuditReport:
                 }
             )
 
-        # Gentle pause to stay friendly with Free Tier per-minute limits
         time.sleep(1.5)
         print(f"[Round {round_num}] Waiting for Gemini...", flush=True)
         interaction = client.interactions.create(
@@ -363,6 +413,16 @@ def audit_file(file_path: str) -> AuditReport:
             timeout=API_TIMEOUT_SECONDS,
         )
 
+    # Safety net: if AST found referenced CSVs that weren't scanned yet, scan them now
+    if ast_result and not ast_result.get("error"):
+        for csv_ref in ast_result.get("csv_files_referenced", []):
+            if csv_ref not in scanned_csvs:
+                csv_results.append(tool_scan_csv_data(csv_ref))
+                if "scan_csv_data" not in used_tools:
+                    used_tools.append("scan_csv_data")
+
+    locked_verdict = derive_verdict(ast_result, csv_results)
+
     time.sleep(1.5)
     print("[Final] Formatting compact AgentSummary JSON...", flush=True)
     final_interaction = client.interactions.create(
@@ -370,8 +430,8 @@ def audit_file(file_path: str) -> AuditReport:
         system_instruction=SYSTEM_INSTRUCTION,
         previous_interaction_id=interaction.id,
         input=(
-            "Return the final AgentSummary JSON (verdict, summary, and findings only) "
-            "strictly grounded in the tool outputs above."
+            "Return the final AgentSummary JSON grounded strictly in the tool outputs above. "
+            f"Use verdict='{locked_verdict}' and include only tool-reported issue types."
         ),
         response_format={
             "type": "text",
@@ -383,16 +443,18 @@ def audit_file(file_path: str) -> AuditReport:
 
     agent_summary = AgentSummary.model_validate_json(final_interaction.output_text)
 
-    if agent_summary.verdict in ("Clean", "Cannot Verify"):
+    findings = agent_summary.findings
+    if locked_verdict in ("Clean", "Cannot Verify"):
+        findings = []
         fix_verified = False
         fixed_code = ""
         after_metrics = {}
 
     report = AuditReport(
         file=file_path,
-        verdict=agent_summary.verdict,
+        verdict=locked_verdict,
         summary=agent_summary.summary,
-        findings=agent_summary.findings,
+        findings=findings,
         before_metrics=[MetricItem(name=k, value=v) for k, v in before_metrics.items()],
         after_metrics=[MetricItem(name=k, value=v) for k, v in after_metrics.items()],
         fix_verified=fix_verified,

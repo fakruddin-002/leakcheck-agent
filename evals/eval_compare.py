@@ -62,7 +62,7 @@ def run_baseline_audit(file_path: str) -> dict:
     interaction = client.interactions.create(
         model=model_name,
         system_instruction=BASELINE_SYSTEM_INSTRUCTION,
-        input=f"Audit this Python script ({file_path}) for ML data leakage:\n\n```python\n{numbered}\n```",
+        input=f"Audit this Python script (ml_script.py) for ML data leakage:\n\n```python\n{numbered}\n```",
         response_format={
             "type": "text",
             "mime_type": "application/json",

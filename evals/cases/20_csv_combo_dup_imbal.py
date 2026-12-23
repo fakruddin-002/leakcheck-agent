@@ -5,7 +5,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-df = pd.read_csv("evals/cases/data/combo_dup_imbal.csv")
+df = pd.read_csv("evals/cases/data/dataset_07.csv")
 X, y = df.drop(columns=["is_fraud"]), df["is_fraud"]
 X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
 pipe = Pipeline([("s", StandardScaler()), ("m", LogisticRegression())]).fit(X_train, y_train)

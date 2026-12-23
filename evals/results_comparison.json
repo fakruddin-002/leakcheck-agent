@@ -12,7 +12,7 @@
         "preprocessing_before_split"
       ],
       "fix_verified": false,
-      "latency_s": 4.24
+      "latency_s": 3.61
     },
     "agent": {
       "verdict": "Confirmed Leakage",
@@ -38,7 +38,7 @@
           "value": 0.85
         }
       ],
-      "latency_s": 28.97
+      "latency_s": 29.28
     }
   },
   {
@@ -54,14 +54,14 @@
         "smote_before_split"
       ],
       "fix_verified": false,
-      "latency_s": 3.3
+      "latency_s": 3.68
     },
     "agent": {
       "verdict": "Confirmed Leakage",
       "issues": [
         "smote_before_split"
       ],
-      "fix_verified": false,
+      "fix_verified": true,
       "tools_used": [
         "scan_script_ast",
         "read_script",
@@ -69,8 +69,17 @@
         "verify_fixed_code"
       ],
       "before_metrics": [],
-      "after_metrics": [],
-      "latency_s": 28.62
+      "after_metrics": [
+        {
+          "name": "F1 Score",
+          "value": 0.6667
+        },
+        {
+          "name": "ROC AUC",
+          "value": 0.9753
+        }
+      ],
+      "latency_s": 26.13
     }
   },
   {
@@ -86,7 +95,7 @@
         "fit_on_test_data"
       ],
       "fix_verified": false,
-      "latency_s": 3.75
+      "latency_s": 4.18
     },
     "agent": {
       "verdict": "Confirmed Leakage",
@@ -112,7 +121,7 @@
           "value": 0.85
         }
       ],
-      "latency_s": 26.57
+      "latency_s": 52.9
     }
   },
   {
@@ -123,12 +132,10 @@
       "duplicate_rows_in_dataset"
     ],
     "baseline": {
-      "verdict": "Confirmed Leakage",
-      "issues": [
-        "duplicate_rows_in_dataset"
-      ],
+      "verdict": "Clean",
+      "issues": [],
       "fix_verified": false,
-      "latency_s": 3.53
+      "latency_s": 2.9
     },
     "agent": {
       "verdict": "Confirmed Leakage",
@@ -137,8 +144,8 @@
       ],
       "fix_verified": true,
       "tools_used": [
-        "scan_script_ast",
         "read_script",
+        "scan_script_ast",
         "run_original_script",
         "scan_csv_data",
         "verify_fixed_code"
@@ -151,19 +158,11 @@
       ],
       "after_metrics": [
         {
-          "name": "Accuracy Score",
+          "name": "Test Accuracy",
           "value": 0.5
-        },
-        {
-          "name": "F1 Score",
-          "value": 0.5263
-        },
-        {
-          "name": "ROC AUC Score",
-          "value": 0.5401
         }
       ],
-      "latency_s": 27.6
+      "latency_s": 64.95
     }
   },
   {
@@ -174,19 +173,17 @@
       "imbalanced_target"
     ],
     "baseline": {
-      "verdict": "Suspected",
-      "issues": [
-        "imbalanced_target"
-      ],
+      "verdict": "Clean",
+      "issues": [],
       "fix_verified": false,
       "latency_s": 3.9
     },
     "agent": {
-      "verdict": "Clean",
+      "verdict": "Confirmed Leakage",
       "issues": [
         "imbalanced_target"
       ],
-      "fix_verified": false,
+      "fix_verified": true,
       "tools_used": [
         "scan_script_ast",
         "read_script",
@@ -200,8 +197,21 @@
           "value": 0.9
         }
       ],
-      "after_metrics": [],
-      "latency_s": 31.6
+      "after_metrics": [
+        {
+          "name": "Accuracy Score",
+          "value": 0.95
+        },
+        {
+          "name": "F1 Score",
+          "value": 0.0
+        },
+        {
+          "name": "ROC AUC",
+          "value": 0.5526
+        }
+      ],
+      "latency_s": 26.03
     }
   },
   {
@@ -212,18 +222,15 @@
       "suspected_target_leakage_column"
     ],
     "baseline": {
+      "verdict": "Clean",
+      "issues": [],
+      "fix_verified": false,
+      "latency_s": 30.14
+    },
+    "agent": {
       "verdict": "Suspected",
       "issues": [
         "suspected_target_leakage_column"
-      ],
-      "fix_verified": false,
-      "latency_s": 3.76
-    },
-    "agent": {
-      "verdict": "Confirmed Leakage",
-      "issues": [
-        "target_leakage_column",
-        "unstratified_split"
       ],
       "fix_verified": true,
       "tools_used": [
@@ -241,7 +248,7 @@
       ],
       "after_metrics": [
         {
-          "name": "Accuracy Score",
+          "name": "Accuracy",
           "value": 0.6
         },
         {
@@ -253,7 +260,7 @@
           "value": 0.605
         }
       ],
-      "latency_s": 25.9
+      "latency_s": 42.74
     }
   },
   {
@@ -272,7 +279,7 @@
         "preprocessing_before_split"
       ],
       "fix_verified": false,
-      "latency_s": 67.93
+      "latency_s": 3.99
     },
     "agent": {
       "verdict": "Confirmed Leakage",
@@ -310,7 +317,7 @@
           "value": 0.2941
         }
       ],
-      "latency_s": 42.66
+      "latency_s": 57.64
     }
   },
   {
@@ -322,7 +329,7 @@
       "verdict": "Clean",
       "issues": [],
       "fix_verified": false,
-      "latency_s": 3.63
+      "latency_s": 3.79
     },
     "agent": {
       "verdict": "Clean",
@@ -330,17 +337,11 @@
       "fix_verified": false,
       "tools_used": [
         "scan_script_ast",
-        "read_script",
-        "run_original_script"
+        "read_script"
       ],
-      "before_metrics": [
-        {
-          "name": "Test Accuracy",
-          "value": 0.85
-        }
-      ],
+      "before_metrics": [],
       "after_metrics": [],
-      "latency_s": 34.97
+      "latency_s": 12.69
     }
   },
   {
@@ -352,7 +353,7 @@
       "verdict": "Clean",
       "issues": [],
       "fix_verified": false,
-      "latency_s": 3.76
+      "latency_s": 3.49
     },
     "agent": {
       "verdict": "Clean",
@@ -371,7 +372,7 @@
         }
       ],
       "after_metrics": [],
-      "latency_s": 18.81
+      "latency_s": 22.98
     }
   },
   {
@@ -383,10 +384,10 @@
       "verdict": "Cannot Verify",
       "issues": [],
       "fix_verified": false,
-      "latency_s": 2.92
+      "latency_s": 4.07
     },
     "agent": {
-      "verdict": "Clean",
+      "verdict": "Cannot Verify",
       "issues": [],
       "fix_verified": false,
       "tools_used": [
@@ -395,7 +396,7 @@
       ],
       "before_metrics": [],
       "after_metrics": [],
-      "latency_s": 23.79
+      "latency_s": 14.35
     }
   }
 ]
