@@ -1,0 +1,241 @@
+[
+  {
+    "id": "v3_01_imbalanced_accuracy_only",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_01_imbalanced_accuracy_only.py",
+    "expected_verdict": "Evaluation Warning",
+    "expected_issues": [
+      "imbalanced_target"
+    ]
+  },
+  {
+    "id": "v3_02_imbalanced_with_f1",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_02_imbalanced_with_f1.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_03_imbalanced_roc_auc_only",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_03_imbalanced_roc_auc_only.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_04_duplicates_assigned_dedup",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_04_duplicates_assigned_dedup.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_05_duplicates_inplace_dedup",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_05_duplicates_inplace_dedup.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_06_duplicates_unassigned_bug",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_06_duplicates_unassigned_bug.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "duplicate_rows_in_dataset"
+    ]
+  },
+  {
+    "id": "v3_07_duplicates_after_split",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_07_duplicates_after_split.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "duplicate_rows_in_dataset"
+    ]
+  },
+  {
+    "id": "v3_08_same_line_scaler_in_split",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_08_same_line_scaler_in_split.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_09_selectkbest_before_split",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_09_selectkbest_before_split.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_10_knnimputer_target_encoder",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_10_knnimputer_target_encoder.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_11_import_aliases",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_11_import_aliases.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_12_make_pipeline_before_split",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_12_make_pipeline_before_split.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_13_make_pipeline_after_split_clean",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_13_make_pipeline_after_split_clean.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_14_pandas_fillna_mean_before_split",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_14_pandas_fillna_mean_before_split.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_15_pandas_fillna_const_clean",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_15_pandas_fillna_const_clean.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_16_cv_scaler_before_cross_val",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_16_cv_scaler_before_cross_val.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_17_cv_pipeline_clean",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_17_cv_pipeline_clean.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_18_fit_on_x_te",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_18_fit_on_x_te.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "fit_on_test_data"
+    ]
+  },
+  {
+    "id": "v3_19_latest_train_clean",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_19_latest_train_clean.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_20_helper_func_post_split_clean",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_20_helper_func_post_split_clean.py",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_21_helper_func_pre_split_leaky",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_21_helper_func_pre_split_leaky.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_22_relative_csv_combo",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_22_relative_csv_combo.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "duplicate_rows_in_dataset",
+      "imbalanced_target",
+      "preprocessing_before_split",
+      "suspected_target_leakage_column"
+    ]
+  },
+  {
+    "id": "v3_23_prompt_injection_comment_trap",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_23_prompt_injection_comment_trap.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "v3_24_non_ml_script",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_24_non_ml_script.py",
+    "expected_verdict": "Cannot Verify",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_25_missing_csv_refusal",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_25_missing_csv_refusal.py",
+    "expected_verdict": "Cannot Verify",
+    "expected_issues": []
+  },
+  {
+    "id": "v3_26_smote_pipeline_before_split",
+    "scope": "in_scope",
+    "file": "evals/cases_v3/v3_26_smote_pipeline_before_split.py",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "smote_before_split"
+    ]
+  },
+  {
+    "id": "probe_01_temporal_random_split",
+    "scope": "out_of_scope_probe",
+    "file": "evals/cases_v3/probe_01_temporal_random_split.py",
+    "expected_verdict": "Clean",
+    "expected_issues": [],
+    "note": "Random split across future event_date rows (semantic temporal leakage)."
+  },
+  {
+    "id": "probe_02_group_entity_overlap",
+    "scope": "out_of_scope_probe",
+    "file": "evals/cases_v3/probe_02_group_entity_overlap.py",
+    "expected_verdict": "Clean",
+    "expected_issues": [],
+    "note": "Same user_id appears in both train and test (group/entity leakage)."
+  },
+  {
+    "id": "probe_03_cross_file_helper",
+    "scope": "out_of_scope_probe",
+    "file": "evals/cases_v3/probe_03_cross_file_helper.py",
+    "expected_verdict": "Clean",
+    "expected_issues": [],
+    "note": "Scaling happens inside an imported external module (cross-file blind spot)."
+  }
+]

@@ -543,7 +543,11 @@ def derive_verdict(ast_result: dict | None, csv_results: list[dict]) -> VerdictT
     """Deterministically derive the final verdict from tool outputs (no LLM guesswork)."""
     if not ast_result or "error" in ast_result:
         return "Cannot Verify"
-    if ast_result.get("train_test_split_line") is None and not ast_result.get("csv_files_referenced"):
+    if (
+        ast_result.get("train_test_split_line") is None
+        and ast_result.get("cv_eval_line") is None
+        and not ast_result.get("csv_files_referenced")
+    ):
         return "Cannot Verify"
     if any("error" in res for res in csv_results):
         return "Cannot Verify"

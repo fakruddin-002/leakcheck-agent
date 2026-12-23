@@ -1156,3 +1156,21 @@ def test_runner_timeout_kills_process_group_cleanly():
     assert res["ok"] is False
     assert res["timed_out"] is True
     assert res["runtime_seconds"] < 4.0
+
+# --- 10. CV-Only Verdict Test (Fix 6) ---
+def test_derive_verdict_supports_cv_only_scripts():
+    cv_leaky = {
+        "train_test_split_line": None,
+        "cv_eval_line": 6,
+        "csv_files_referenced": [],
+        "findings": [{"issue_type": "preprocessing_before_split"}],
+    }
+    assert derive_verdict(cv_leaky, []) == "Confirmed Leakage"
+
+    cv_clean = {
+        "train_test_split_line": None,
+        "cv_eval_line": 6,
+        "csv_files_referenced": [],
+        "findings": [],
+    }
+    assert derive_verdict(cv_clean, []) == "Clean"

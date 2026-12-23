@@ -26,8 +26,7 @@ st.set_page_config(
 
 st.title("LeakCheck Agent")
 st.caption(
-    "Evidence-first ML Data Leakage Auditor — AST + CSV scanning, sandboxed execution, "
-    "and automated fix verification."
+   "Evidence-first ML Data Leakage Auditor — AST + CSV scanning, isolated local execution, "
 )
 
 
@@ -35,7 +34,7 @@ def render_verdict_banner(verdict: str, fix_verified: bool) -> None:
     if verdict == "Confirmed Leakage":
         msg = "Verdict: **Confirmed Leakage**"
         if fix_verified:
-            msg += " — automated fix verified in sandbox."
+            msg += " — automated fix verified in isolated runner."
         st.error(msg)
     elif verdict == "Evaluation Warning":
         msg = (
@@ -163,7 +162,7 @@ with tab_audit:
 
     if run_clicked and target_script_path is not None:
         with st.spinner(
-            f"Auditing `{target_script_path}` (AST scan -> CSV scan -> sandboxed fix verification)..."
+            f"Auditing `{target_script_path}` (AST scan -> CSV scan -> isolated fix verification)..."
         ):
             try:
                 report = audit_file(target_script_path)
