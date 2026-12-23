@@ -1,54 +1,82 @@
 import json
 import os
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
 
 from ast_scanner import scan_script
+from data_scanner import scan_csv
+from script_runner import run_candidate_code, run_existing_script
 
 load_dotenv()
 
 PROJECT_ROOT = Path.cwd().resolve()
-MAX_TOOL_ROUNDS = 4
+MAX_TOOL_ROUNDS = 8
+API_TIMEOUT_SECONDS = 45.0
 
 
-# --- 1. Strict output blueprint (Pydantic) ---
+# --- 1. Strict output blueprints (Pydantic) ---
+class MetricItem(BaseModel):
+    name: str = Field(description="Metric name exactly as printed, e.g. Test Accuracy")
+    value: float = Field(description="Numeric metric value")
+
+
 class Finding(BaseModel):
-    issue_type: str = Field(description="Short snake_case name of the leakage bug")
-    line: int = Field(description="Line number where the bug occurs")
+    issue_type: str = Field(description="Short snake_case name of the issue")
+    confidence: Literal["Confirmed", "Suspected"] = Field(
+        description="Confirmed for code/duplicate/imbalance issues; Suspected for correlated columns"
+    )
+    location: str = Field(description="Line number (e.g. 'Line 13') or CSV column name")
     evidence: str = Field(description="Exact evidence from tool output")
-    fix_suggestion: str = Field(description="Concrete fix using scikit-learn")
+    fix_suggestion: str = Field(description="Concrete fix using scikit-learn or pandas")
+
+
+class AgentSummary(BaseModel):
+    """Compact schema returned by Gemini (avoids re-escaping large code blocks in JSON)."""
+
+    verdict: Literal["Confirmed Leakage", "Clean", "Suspected", "Cannot Verify"]
+    summary: str = Field(description="3-4 plain-English sentences summarizing findings and score change")
+    findings: list[Finding]
 
 
 class AuditReport(BaseModel):
+    """Full final report combining Gemini's analysis with exact tool-captured metrics/code."""
+
     file: str
     verdict: Literal["Confirmed Leakage", "Clean", "Suspected", "Cannot Verify"]
-    summary: str = Field(description="2-3 plain-English sentences explaining the audit")
+    summary: str
     findings: list[Finding]
+    before_metrics: list[MetricItem]
+    after_metrics: list[MetricItem]
+    fix_verified: bool
+    fixed_code: str
     tools_used: list[str]
 
 
-# --- 2. Safe local Python tools ---
-def resolve_safe_py_path(file_path: str) -> Path:
-    """Allow reading only .py files inside the current project folder."""
+# --- 2. Safe path validation helpers ---
+def resolve_safe_path(file_path: str, allowed_suffix: str) -> Path:
+    """Allow reading only specific file types inside the current project folder."""
     resolved = Path(file_path).resolve()
     if not resolved.is_relative_to(PROJECT_ROOT):
         raise ValueError("Access blocked: file is outside the project folder.")
-    if resolved.suffix != ".py":
-        raise ValueError("Access blocked: only .py files can be audited.")
+    if resolved.suffix != allowed_suffix:
+        raise ValueError(f"Access blocked: only {allowed_suffix} files are allowed.")
     if not resolved.is_file():
         raise ValueError(f"File not found: {file_path}")
     return resolved
 
 
+# --- 3. Local Python tools exposed to Gemini ---
 def tool_scan_script_ast(file_path: str) -> dict:
-    """Run the AST leakage scanner on a Python ML script."""
     try:
-        safe_path = resolve_safe_py_path(file_path)
+        safe_path = resolve_safe_path(file_path, ".py")
         return scan_script(str(safe_path))
     except SyntaxError as exc:
         return {"error": f"Python syntax error on line {exc.lineno}: {exc.msg}"}
@@ -57,34 +85,72 @@ def tool_scan_script_ast(file_path: str) -> dict:
 
 
 def tool_read_script(file_path: str) -> dict:
-    """Read a Python script with line numbers (capped at 200 lines)."""
     try:
-        safe_path = resolve_safe_py_path(file_path)
+        safe_path = resolve_safe_path(file_path, ".py")
         lines = safe_path.read_text(encoding="utf-8").splitlines()
-        numbered = [f"{idx}: {line}" for idx, line in enumerate(lines[:200], start=1)]
+        numbered = [f"{idx}: {line}" for idx, line in enumerate(lines[:250], start=1)]
         return {
             "file": file_path,
             "total_lines": len(lines),
-            "truncated": len(lines) > 200,
+            "truncated": len(lines) > 250,
             "numbered_code": "\n".join(numbered),
         }
     except Exception as exc:
         return {"error": str(exc)}
 
 
+def tool_scan_csv_data(csv_path: str, target_col: str = "") -> dict:
+    try:
+        safe_path = resolve_safe_path(csv_path, ".csv")
+        return scan_csv(str(safe_path), target_col or None)
+    except Exception as exc:
+        return {"error": str(exc)}
+
+
+def tool_run_original_script(file_path: str) -> dict:
+    return run_existing_script(file_path, timeout=15)
+
+
+def tool_verify_fixed_code(fixed_code: str) -> dict:
+    """Safely run proposed fixed code AND verify it passes the AST leakage scan."""
+    exec_result = run_candidate_code(fixed_code, timeout=15)
+    if not exec_result.get("ok"):
+        return {
+            "execution": exec_result,
+            "ast_recheck": None,
+            "fix_verified": False,
+        }
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".py", encoding="utf-8", delete=True
+    ) as tmp:
+        tmp.write(fixed_code)
+        tmp.flush()
+        ast_recheck = scan_script(tmp.name)
+
+    verified = exec_result["ok"] and not ast_recheck["leakage_found"]
+    return {
+        "execution": exec_result,
+        "ast_recheck": ast_recheck,
+        "fix_verified": verified,
+    }
+
+
 TOOL_REGISTRY = {
     "scan_script_ast": tool_scan_script_ast,
     "read_script": tool_read_script,
+    "scan_csv_data": tool_scan_csv_data,
+    "run_original_script": tool_run_original_script,
+    "verify_fixed_code": tool_verify_fixed_code,
 }
 
-# Tool menu shown to Gemini
 TOOL_DECLARATIONS = [
     {
         "type": "function",
         "name": "scan_script_ast",
         "description": (
-            "Scan a Python scikit-learn script with AST analysis to detect "
-            "preprocessing fitted before train_test_split and return exact line numbers."
+            "Scan a Python scikit-learn script using AST to detect pre-split leakage, "
+            "SMOTE before split, fitting on test data, metrics used, and referenced CSV files."
         ),
         "parameters": {
             "type": "object",
@@ -100,10 +166,7 @@ TOOL_DECLARATIONS = [
     {
         "type": "function",
         "name": "read_script",
-        "description": (
-            "Read the source code of a Python script with line numbers to inspect "
-            "context and suggest accurate fixes."
-        ),
+        "description": "Read a Python script with line numbers to inspect logic and write accurate fixes.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -115,31 +178,136 @@ TOOL_DECLARATIONS = [
             "required": ["file_path"],
         },
     },
+    {
+        "type": "function",
+        "name": "scan_csv_data",
+        "description": (
+            "Scan a referenced CSV dataset for duplicate rows, class imbalance, and "
+            "suspected target-leaking columns."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "csv_path": {
+                    "type": "string",
+                    "description": "Relative path to the .csv file inside the project.",
+                },
+                "target_col": {
+                    "type": "string",
+                    "description": "Optional target column name if known from the script.",
+                },
+            },
+            "required": ["csv_path"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "run_original_script",
+        "description": "Safely run the original ML script in a sandboxed process to capture before metrics.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "file_path": {
+                    "type": "string",
+                    "description": "Relative path to the .py script inside the project.",
+                }
+            },
+            "required": ["file_path"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "verify_fixed_code",
+        "description": (
+            "Safely run a complete fixed Python script in a temp folder and re-check it "
+            "with the AST scanner to capture honest after metrics."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "fixed_code": {
+                    "type": "string",
+                    "description": "Complete, runnable Python ML script with all leakage fixes applied.",
+                }
+            },
+            "required": ["fixed_code"],
+        },
+    },
 ]
 
-SYSTEM_INSTRUCTION = """You are LeakCheck, a strict ML Data Leakage Auditor.
-Rules:
-1. Always call scan_script_ast first, and call read_script to inspect the code context.
-2. Never guess line numbers or claim 'Confirmed Leakage' unless scan_script_ast returned matching findings.
-3. If a tool returns an error (missing file, blocked path, syntax error) or the script has no scikit-learn workflow, set verdict to 'Cannot Verify'.
-4. If scan_script_ast finds no leakage and the code properly splits before preprocessing, set verdict to 'Clean'.
-5. Keep explanations clear, specific, and grounded strictly in tool outputs."""
+SYSTEM_INSTRUCTION = """You are LeakCheck, an evidence-first ML Data Leakage Auditor.
+Follow this workflow (call independent tools together in the same turn whenever possible):
+1. Call scan_script_ast and read_script together on the target file.
+2. If either returns an error (missing file, blocked path, syntax error), stop immediately and set verdict='Cannot Verify'.
+3. Next, call run_original_script (and scan_csv_data in the same turn if csv_files_referenced is non-empty).
+4. If ANY confirmed or suspected leakage/evaluation issues are found:
+   - Write a complete fixed version of the script that:
+     a) Removes exact duplicate rows (df.drop_duplicates()) before splitting if duplicates were found.
+     b) Drops suspected target-leaking columns ONLY as an experimental check (and clearly state in summary that human review is needed to confirm the column is post-outcome).
+     c) Splits with train_test_split(..., stratify=y) BEFORE any preprocessing or SMOTE, and wraps scalers/preprocessors inside a scikit-learn Pipeline.
+     d) Prints clear 'Metric Name: 0.1234' lines — including F1 Score and ROC AUC if the target is imbalanced.
+   - Call verify_fixed_code with your fixed script. If it returns an error or AST leakage, revise and retry once.
+5. Strict truth rules:
+   - Never invent metric numbers or line numbers; copy them strictly from tool outputs.
+   - Keep suspicious high-correlation columns marked confidence='Suspected'.
+   - If no code or data issues exist, do NOT invent a fix; set verdict='Clean'."""
 
 
-# --- 3. Agent loop (Think -> Act -> Observe) ---
+def build_client() -> genai.Client:
+    """Create a Gemini client with strict timeouts so requests never hang silently."""
+    return genai.Client(
+        http_options=types.HttpOptions(
+            timeout=int(API_TIMEOUT_SECONDS * 1000),
+            retry_options=types.HttpRetryOptions(
+                attempts=2,
+                initial_delay=2.0,
+                max_delay=10.0,
+            ),
+        )
+    )
+
+
+def summarize_tool_output(name: str, output: dict) -> str:
+    """Return a concise one-line status summary for terminal logging."""
+    if "error" in output:
+        return f"error={output['error']}"
+    if name == "scan_script_ast":
+        return f"leakage_found={output.get('leakage_found')}, findings={len(output.get('findings', []))}"
+    if name == "read_script":
+        return f"lines={output.get('total_lines')}"
+    if name == "scan_csv_data":
+        return f"rows={output.get('rows')}, findings={len(output.get('findings', []))}"
+    if name == "run_original_script":
+        return f"ok={output.get('ok')}, metrics={output.get('parsed_metrics')}"
+    if name == "verify_fixed_code":
+        metrics = (output.get("execution") or {}).get("parsed_metrics")
+        return f"fix_verified={output.get('fix_verified')}, metrics={metrics}"
+    return "done"
+
+
+# --- 4. Agent loop (Think -> Act -> Observe -> Verify) ---
 def audit_file(file_path: str) -> AuditReport:
     if not os.getenv("GEMINI_API_KEY"):
         raise ValueError("GEMINI_API_KEY is missing! Check your .env file.")
 
     model_name = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
-    client = genai.Client()
+    client = build_client()
+
     used_tools: list[str] = []
+    before_metrics: dict[str, float] = {}
+    after_metrics: dict[str, float] = {}
+    fix_verified = False
+    fixed_code = ""
+
+    print(f"[Start] Auditing '{file_path}' with {model_name}...", flush=True)
+    t0 = time.perf_counter()
 
     interaction = client.interactions.create(
         model=model_name,
         system_instruction=SYSTEM_INSTRUCTION,
-        input=f"Audit this ML training script for data leakage: {file_path}",
+        input=f"Perform a full leakage audit (and verify a fix if bugs exist) on: {file_path}",
         tools=TOOL_DECLARATIONS,
+        timeout=API_TIMEOUT_SECONDS,
     )
 
     for round_num in range(1, MAX_TOOL_ROUNDS + 1):
@@ -150,15 +318,29 @@ def audit_file(file_path: str) -> AuditReport:
         function_results = []
         for step in tool_calls:
             args = step.arguments or {}
-            print(f"[Round {round_num}] Agent called {step.name}({args})")
-            tool_fn = TOOL_REGISTRY.get(step.name)
+            log_args = {
+                k: (f"<{len(v)} chars of code>" if k == "fixed_code" else v)
+                for k, v in args.items()
+            }
+            print(f"[Round {round_num}] Tool -> {step.name}({log_args})", flush=True)
 
+            tool_fn = TOOL_REGISTRY.get(step.name)
             if tool_fn is None:
                 output = {"error": f"Unknown tool: {step.name}"}
             else:
                 output = tool_fn(**args)
                 if step.name not in used_tools:
                     used_tools.append(step.name)
+
+            print(f"          Result -> {summarize_tool_output(step.name, output)}", flush=True)
+
+            # Capture exact tool-verified facts directly in Python
+            if step.name == "run_original_script" and output.get("ok"):
+                before_metrics = output.get("parsed_metrics", {})
+            elif step.name == "verify_fixed_code" and output.get("fix_verified"):
+                fix_verified = True
+                fixed_code = args.get("fixed_code", "")
+                after_metrics = (output.get("execution") or {}).get("parsed_metrics", {})
 
             function_results.append(
                 {
@@ -169,31 +351,58 @@ def audit_file(file_path: str) -> AuditReport:
                 }
             )
 
+        # Gentle pause to stay friendly with Free Tier per-minute limits
+        time.sleep(1.5)
+        print(f"[Round {round_num}] Waiting for Gemini...", flush=True)
         interaction = client.interactions.create(
             model=model_name,
             system_instruction=SYSTEM_INSTRUCTION,
             previous_interaction_id=interaction.id,
             tools=TOOL_DECLARATIONS,
             input=function_results,
+            timeout=API_TIMEOUT_SECONDS,
         )
 
-    # Final turn: lock the answer into our strict Pydantic JSON schema
+    time.sleep(1.5)
+    print("[Final] Formatting compact AgentSummary JSON...", flush=True)
     final_interaction = client.interactions.create(
         model=model_name,
         system_instruction=SYSTEM_INSTRUCTION,
         previous_interaction_id=interaction.id,
         input=(
-            "Return the final AuditReport JSON based strictly on the tool results above. "
-            f"Set tools_used to {json.dumps(used_tools)}."
+            "Return the final AgentSummary JSON (verdict, summary, and findings only) "
+            "strictly grounded in the tool outputs above."
         ),
         response_format={
             "type": "text",
             "mime_type": "application/json",
-            "schema": AuditReport.model_json_schema(),
+            "schema": AgentSummary.model_json_schema(),
         },
+        timeout=API_TIMEOUT_SECONDS,
     )
 
-    return AuditReport.model_validate_json(final_interaction.output_text)
+    agent_summary = AgentSummary.model_validate_json(final_interaction.output_text)
+
+    if agent_summary.verdict in ("Clean", "Cannot Verify"):
+        fix_verified = False
+        fixed_code = ""
+        after_metrics = {}
+
+    report = AuditReport(
+        file=file_path,
+        verdict=agent_summary.verdict,
+        summary=agent_summary.summary,
+        findings=agent_summary.findings,
+        before_metrics=[MetricItem(name=k, value=v) for k, v in before_metrics.items()],
+        after_metrics=[MetricItem(name=k, value=v) for k, v in after_metrics.items()],
+        fix_verified=fix_verified,
+        fixed_code=fixed_code,
+        tools_used=used_tools,
+    )
+
+    elapsed = round(time.perf_counter() - t0, 1)
+    print(f"[Done] Audit completed in {elapsed}s.", flush=True)
+    return report
 
 
 if __name__ == "__main__":
