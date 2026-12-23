@@ -13,7 +13,26 @@ PREPROCESSOR_CLASSES = {
     "TfidfVectorizer",
     "CountVectorizer",
     "PCA",
+}
+
+RESAMPLER_CLASSES = {
     "SMOTE",
+    "BorderlineSMOTE",
+    "ADASYN",
+    "RandomOverSampler",
+    "RandomUnderSampler",
+    "SMOTETomek",
+}
+
+METRIC_FUNCTIONS = {
+    "accuracy_score",
+    "balanced_accuracy_score",
+    "f1_score",
+    "precision_score",
+    "recall_score",
+    "roc_auc_score",
+    "average_precision_score",
+    "classification_report",
 }
 
 FIT_METHODS = {"fit", "fit_transform", "fit_resample"}
@@ -29,30 +48,56 @@ def get_call_name(call_node: ast.Call) -> str:
 
 
 def scan_script(file_path: str) -> dict:
-    """Scan a Python ML script for preprocessing fitted before train_test_split."""
+    """Scan a Python ML script for code-level leakage and evaluation issues."""
     path = Path(file_path)
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source)
 
     split_lines: list[int] = []
-    preprocessor_vars: dict[str, str] = {}
+    tracked_vars: dict[str, str] = {}
+    metrics_used: set[str] = set()
+    csv_files: list[str] = []
 
-    # Pass 1: Find train_test_split lines and variables holding preprocessors
+    all_transformers = PREPROCESSOR_CLASSES | RESAMPLER_CLASSES
+
+    # Pass 1: Collect split lines, transformer variables, metrics, and CSV paths
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and get_call_name(node) == "train_test_split":
-            split_lines.append(node.lineno)
+        if isinstance(node, ast.Call):
+            call_name = get_call_name(node)
+
+            if call_name == "train_test_split":
+                split_lines.append(node.lineno)
+
+            if call_name in METRIC_FUNCTIONS:
+                metrics_used.add(call_name)
+
+            if call_name == "read_csv":
+                if (
+                    node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and isinstance(node.args[0].value, str)
+                ):
+                    csv_files.append(node.args[0].value)
+                else:
+                    for kw in node.keywords:
+                        if (
+                            kw.arg == "filepath_or_buffer"
+                            and isinstance(kw.value, ast.Constant)
+                            and isinstance(kw.value.value, str)
+                        ):
+                            csv_files.append(kw.value.value)
 
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
             called_class = get_call_name(node.value)
-            if called_class in PREPROCESSOR_CLASSES:
+            if called_class in all_transformers:
                 for target in node.targets:
                     if isinstance(target, ast.Name):
-                        preprocessor_vars[target.id] = called_class
+                        tracked_vars[target.id] = called_class
 
     first_split_line = min(split_lines) if split_lines else None
     findings: list[dict] = []
 
-    # Pass 2: Flag any preprocessor .fit* call that runs before train_test_split
+    # Pass 2: Detect pre-split fitting and fitting directly on test variables
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
@@ -64,17 +109,24 @@ def scan_script(file_path: str) -> dict:
         owner = node.func.value
         class_name = None
 
-        # Example: scaler.fit_transform(X)
-        if isinstance(owner, ast.Name) and owner.id in preprocessor_vars:
-            class_name = preprocessor_vars[owner.id]
-        # Example: StandardScaler().fit_transform(X)
-        elif isinstance(owner, ast.Call) and get_call_name(owner) in PREPROCESSOR_CLASSES:
+        if isinstance(owner, ast.Name) and owner.id in tracked_vars:
+            class_name = tracked_vars[owner.id]
+        elif isinstance(owner, ast.Call) and get_call_name(owner) in all_transformers:
             class_name = get_call_name(owner)
 
-        if class_name and first_split_line is not None and node.lineno < first_split_line:
+        if not class_name:
+            continue
+
+        # Check A: Resampler (SMOTE) or preprocessor fitted before train_test_split
+        if first_split_line is not None and node.lineno < first_split_line:
+            issue_type = (
+                "smote_before_split"
+                if class_name in RESAMPLER_CLASSES
+                else "preprocessing_before_split"
+            )
             findings.append(
                 {
-                    "issue_type": "preprocessing_before_split",
+                    "issue_type": issue_type,
                     "tool": class_name,
                     "method": node.func.attr,
                     "line": node.lineno,
@@ -86,11 +138,31 @@ def scan_script(file_path: str) -> dict:
                 }
             )
 
+        # Check B: Calling .fit() or .fit_transform() directly on a test variable
+        if node.args and isinstance(node.args[0], ast.Name):
+            arg_name = node.args[0].id
+            if "test" in arg_name.lower():
+                findings.append(
+                    {
+                        "issue_type": "fit_on_test_data",
+                        "tool": class_name,
+                        "method": node.func.attr,
+                        "line": node.lineno,
+                        "split_line": first_split_line,
+                        "evidence": (
+                            f"{class_name}.{node.func.attr}({arg_name}) is called on line "
+                            f"{node.lineno}; preprocessors must only call .transform() on test data."
+                        ),
+                    }
+                )
+
     findings.sort(key=lambda item: item["line"])
 
     return {
         "file": str(path),
         "train_test_split_line": first_split_line,
+        "metrics_used": sorted(metrics_used),
+        "csv_files_referenced": csv_files,
         "leakage_found": len(findings) > 0,
         "findings": findings,
     }
