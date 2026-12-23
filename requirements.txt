@@ -4,3 +4,4 @@ scikit-learn>=1.10.0
 pandas>=3.1.2
 imbalanced-learn>=0.14.2
 pytest>=9.2.0
+streamlit>=1.69.0
