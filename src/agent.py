@@ -31,7 +31,13 @@ CanonicalIssueType = Literal[
     "suspected_target_leakage_column",
 ]
 
-VerdictType = Literal["Confirmed Leakage", "Clean", "Suspected", "Cannot Verify"]
+VerdictType = Literal[
+    "Confirmed Leakage",
+    "Evaluation Warning",
+    "Suspected",
+    "Clean",
+    "Cannot Verify",
+]
 
 
 # --- 1. Strict output blueprints (Pydantic) ---
@@ -405,6 +411,8 @@ Follow this workflow (call independent tools together in the same turn whenever 
   - Call verify_fixed_code with your fixed script. If it returns an error, AST leakage, or verification_failures, revise and retry once.
 5. Strict schema & truth rules:
   - Report ONLY issues explicitly returned by scan_script_ast and scan_csv_data, using their exact issue_type names. Never invent extra issue types.
+  - Treat imbalanced_target as an evaluation warning (not data leakage), and only flag it when accuracy_score is the sole metric used.
+  - Do not report duplicate_rows_in_dataset if scan_script_ast shows deduplicated_before_split=true.
   - Set confidence='Suspected' for suspected_target_leakage_column and 'Confirmed' for all other issue types.
   - Never invent metric numbers or line numbers; copy them strictly from tool outputs."""
 
@@ -432,22 +440,36 @@ def derive_verdict(ast_result: dict | None, csv_results: list[dict]) -> VerdictT
     if any("error" in res for res in csv_results):
         return "Cannot Verify"
 
-    has_confirmed = bool(ast_result.get("findings")) or any(
-        f.get("confidence") == "Confirmed"
-        for res in csv_results
-        for f in res.get("findings", [])
-    )
-    if has_confirmed:
+    dedup_done = bool(ast_result.get("deduplicated_before_split", False))
+    metrics_used = set(ast_result.get("metrics_used") or [])
+    accuracy_is_sole_metric = metrics_used == {"accuracy_score"}
+
+    has_confirmed_leakage = bool(ast_result.get("findings"))
+    has_suspected_leakage = False
+    has_eval_warning = False
+
+    for res in csv_results:
+        for finding in res.get("findings", []):
+            issue_type = finding.get("issue_type")
+            confidence = finding.get("confidence")
+
+            if issue_type == "duplicate_rows_in_dataset":
+                if not dedup_done:
+                    has_confirmed_leakage = True
+            elif issue_type == "imbalanced_target":
+                if accuracy_is_sole_metric:
+                    has_eval_warning = True
+            elif confidence == "Confirmed":
+                has_confirmed_leakage = True
+            elif confidence == "Suspected":
+                has_suspected_leakage = True
+
+    if has_confirmed_leakage:
         return "Confirmed Leakage"
-
-    has_suspected = any(
-        f.get("confidence") == "Suspected"
-        for res in csv_results
-        for f in res.get("findings", [])
-    )
-    if has_suspected:
+    if has_suspected_leakage:
         return "Suspected"
-
+    if has_eval_warning:
+        return "Evaluation Warning"
     return "Clean"
 
 

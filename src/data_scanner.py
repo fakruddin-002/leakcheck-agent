@@ -71,10 +71,12 @@ def scan_csv(csv_path: str, target_col: str | None = None) -> dict:
             findings.append(
                 {
                     "issue_type": "imbalanced_target",
+                    "category": "evaluation_warning",
                     "confidence": "Confirmed",
                     "evidence": (
                         f"Target '{target_col}' is imbalanced: minority class '{minority_label}' "
-                        f"is only {minority_pct}% of rows. Plain accuracy_score will be misleading."
+                        f"is only {minority_pct}% of rows. This is an evaluation warning (not data leakage): "
+                        "if accuracy_score is the sole metric, it can be misleading."
                     ),
                 }
             )

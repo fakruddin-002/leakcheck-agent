@@ -391,3 +391,197 @@ def test_verify_accepts_properly_fixed_combo_script():
         original_csv_results=csv_results,
     )
     assert res["fix_verified"] is True
+
+# --- 6. Verdict & ML Domain Logic Tests (Fix 3) ---
+def test_verdict_imbalance_accuracy_only_is_evaluation_warning():
+    ast_res = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": ["accuracy_score"],
+        "findings": [],
+    }
+    csv_res = [
+        {
+            "findings": [
+                {"issue_type": "imbalanced_target", "confidence": "Confirmed"}
+            ]
+        }
+    ]
+    assert derive_verdict(ast_res, csv_res) == "Evaluation Warning"
+
+
+def test_verdict_imbalance_ignored_when_f1_also_used():
+    ast_res = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": ["accuracy_score", "f1_score"],
+        "findings": [],
+    }
+    csv_res = [
+        {
+            "findings": [
+                {"issue_type": "imbalanced_target", "confidence": "Confirmed"}
+            ]
+        }
+    ]
+    assert derive_verdict(ast_res, csv_res) == "Clean"
+
+
+def test_verdict_imbalance_ignored_when_only_non_accuracy_metric_used():
+    ast_res = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": ["f1_score", "roc_auc_score"],
+        "findings": [],
+    }
+    csv_res = [
+        {
+            "findings": [
+                {"issue_type": "imbalanced_target", "confidence": "Confirmed"}
+            ]
+        }
+    ]
+    assert derive_verdict(ast_res, csv_res) == "Clean"
+
+
+def test_verdict_imbalance_ignored_when_no_metrics_used():
+    ast_res = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": [],
+        "findings": [],
+    }
+    csv_res = [
+        {
+            "findings": [
+                {"issue_type": "imbalanced_target", "confidence": "Confirmed"}
+            ]
+        }
+    ]
+    assert derive_verdict(ast_res, csv_res) == "Clean"
+
+
+def test_verdict_confirmed_leakage_and_suspected_override_evaluation_warning():
+    imbalanced_csv = [
+        {
+            "findings": [
+                {"issue_type": "imbalanced_target", "confidence": "Confirmed"}
+            ]
+        }
+    ]
+    leak_ast = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": ["accuracy_score"],
+        "findings": [{"issue_type": "preprocessing_before_split"}],
+    }
+    assert derive_verdict(leak_ast, imbalanced_csv) == "Confirmed Leakage"
+
+    suspected_csv = [
+        {
+            "findings": [
+                {"issue_type": "imbalanced_target", "confidence": "Confirmed"},
+                {
+                    "issue_type": "suspected_target_leakage_column",
+                    "confidence": "Suspected",
+                },
+            ]
+        }
+    ]
+    clean_ast = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": ["accuracy_score"],
+        "findings": [],
+    }
+    assert derive_verdict(clean_ast, suspected_csv) == "Suspected"
+
+
+def test_verdict_duplicates_ignored_when_deduplicated_before_split():
+    ast_res = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": ["accuracy_score"],
+        "deduplicated_before_split": True,
+        "findings": [],
+    }
+    csv_res = [
+        {
+            "findings": [
+                {"issue_type": "duplicate_rows_in_dataset", "confidence": "Confirmed"}
+            ]
+        }
+    ]
+    assert derive_verdict(ast_res, csv_res) == "Clean"
+
+
+def test_verdict_duplicates_still_confirmed_when_not_deduplicated():
+    ast_res = {
+        "train_test_split_line": 10,
+        "csv_files_referenced": ["a.csv"],
+        "metrics_used": ["accuracy_score"],
+        "deduplicated_before_split": False,
+        "findings": [],
+    }
+    csv_res = [
+        {
+            "findings": [
+                {"issue_type": "duplicate_rows_in_dataset", "confidence": "Confirmed"}
+            ]
+        }
+    ]
+    assert derive_verdict(ast_res, csv_res) == "Confirmed Leakage"
+
+
+def test_ast_detects_assigned_and_inplace_drop_duplicates_before_split(tmp_path):
+    cases = [
+        (
+            "assigned.py",
+            "import pandas as pd\n"
+            "from sklearn.model_selection import train_test_split\n"
+            "df = pd.read_csv('data.csv')\n"
+            "df = df.drop_duplicates()\n"
+            "train_test_split(df, test_size=0.2)\n",
+            True,
+        ),
+        (
+            "inplace.py",
+            "import pandas as pd\n"
+            "from sklearn.model_selection import train_test_split\n"
+            "df = pd.read_csv('data.csv')\n"
+            "df.drop_duplicates(inplace=True)\n"
+            "train_test_split(df, test_size=0.2)\n",
+            True,
+        ),
+        (
+            "chained.py",
+            "import pandas as pd\n"
+            "from sklearn.model_selection import train_test_split\n"
+            "df = pd.read_csv('data.csv').drop_duplicates()\n"
+            "train_test_split(df, test_size=0.2)\n",
+            True,
+        ),
+        (
+            "unassigned.py",
+            "import pandas as pd\n"
+            "from sklearn.model_selection import train_test_split\n"
+            "df = pd.read_csv('data.csv')\n"
+            "df.drop_duplicates()\n"
+            "train_test_split(df, test_size=0.2)\n",
+            False,
+        ),
+        (
+            "after_split.py",
+            "import pandas as pd\n"
+            "from sklearn.model_selection import train_test_split\n"
+            "df = pd.read_csv('data.csv')\n"
+            "train_test_split(df, test_size=0.2)\n"
+            "df = df.drop_duplicates()\n",
+            False,
+        ),
+    ]
+    for name, code, expected in cases:
+        script = tmp_path / name
+        script.write_text(code, encoding="utf-8")
+        res = scan_script(str(script))
+        assert res["deduplicated_before_split"] is expected, name

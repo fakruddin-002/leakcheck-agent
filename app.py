@@ -37,6 +37,14 @@ def render_verdict_banner(verdict: str, fix_verified: bool) -> None:
         if fix_verified:
             msg += " — automated fix verified in sandbox."
         st.error(msg)
+    elif verdict == "Evaluation Warning":
+        msg = (
+            "Verdict: **Evaluation Warning** — no data leakage detected, "
+            "but accuracy alone can be misleading for this imbalanced target."
+        )
+        if fix_verified:
+            msg += " Updated metrics check passed."
+        st.warning(msg)
     elif verdict == "Suspected":
         st.warning("Verdict: **Suspected Leakage** — human review recommended for flagged columns.")
     elif verdict == "Clean":

@@ -47,6 +47,47 @@ def get_call_name(call_node: ast.Call) -> str:
     return ""
 
 
+def _is_inplace_true(call_node: ast.Call) -> bool:
+    """Return True if a call passes inplace=True explicitly."""
+    return any(
+        kw.arg == "inplace"
+        and isinstance(kw.value, ast.Constant)
+        and kw.value.value is True
+        for kw in call_node.keywords
+    )
+
+
+def has_pre_split_dedup(tree: ast.AST, first_split_line: int | None) -> bool:
+    """Detect effective drop_duplicates() (assigned/chained or inplace=True) before split."""
+    if first_split_line is None:
+        return False
+
+    for node in ast.walk(tree):
+        lineno = getattr(node, "lineno", None)
+        if lineno is None or lineno >= first_split_line:
+            continue
+
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            for sub in ast.walk(node.value):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == "drop_duplicates"
+                    and not _is_inplace_true(sub)
+                ):
+                    return True
+        elif (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr == "drop_duplicates"
+            and _is_inplace_true(node.value)
+        ):
+            return True
+
+    return False
+
+
 def scan_script(file_path: str) -> dict:
     """Scan a Python ML script for code-level leakage and evaluation issues."""
     path = Path(file_path)
@@ -95,6 +136,7 @@ def scan_script(file_path: str) -> dict:
                         tracked_vars[target.id] = called_class
 
     first_split_line = min(split_lines) if split_lines else None
+    deduplicated_before_split = has_pre_split_dedup(tree, first_split_line)
     findings: list[dict] = []
 
     # Pass 2: Detect pre-split fitting and fitting directly on test variables
@@ -161,6 +203,7 @@ def scan_script(file_path: str) -> dict:
     return {
         "file": str(path),
         "train_test_split_line": first_split_line,
+        "deduplicated_before_split": deduplicated_before_split,
         "metrics_used": sorted(metrics_used),
         "csv_files_referenced": csv_files,
         "leakage_found": len(findings) > 0,
