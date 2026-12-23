@@ -54,6 +54,88 @@ METRIC_PATTERN = re.compile(
     r"^\s*([A-Za-z][A-Za-z0-9 _\-/]{1,35}?)\s*[:=]\s*([-+]?\d*\.?\d+)\s*$"
 )
 
+RUNTIME_SENTINEL = "__LEAKCHECK_RUNTIME__:"
+
+_SPLIT_INSPECTOR_HARNESS = r'''
+import atexit
+import json
+import runpy
+import sys
+
+_LEAKCHECK_STATS = {
+    "split_calls": 0,
+    "max_train_test_overlap": 0,
+    "feature_columns": [],
+    "unknown_feature_columns": False,
+}
+
+
+def _to_frame(arr):
+    import pandas as pd
+    if isinstance(arr, pd.DataFrame):
+        return arr.reset_index(drop=True).copy()
+    if isinstance(arr, pd.Series):
+        return arr.reset_index(drop=True).to_frame()
+    if hasattr(arr, "toarray"):
+        arr = arr.toarray()
+    return pd.DataFrame(arr).reset_index(drop=True)
+
+
+def _count_overlap(res):
+    import pandas as pd
+    if not isinstance(res, (list, tuple)) or len(res) < 2:
+        return 0
+    tr_df = _to_frame(res[0])
+    te_df = _to_frame(res[1])
+    tr_df.columns = [f"c{i}" for i in range(tr_df.shape[1])]
+    te_df.columns = [f"c{i}" for i in range(te_df.shape[1])]
+    if len(res) >= 4:
+        tr_df["__y__"] = pd.Series(res[2]).reset_index(drop=True)
+        te_df["__y__"] = pd.Series(res[3]).reset_index(drop=True)
+    tr_hashes = set(pd.util.hash_pandas_object(tr_df, index=False).tolist())
+    te_hashes = pd.util.hash_pandas_object(te_df, index=False).tolist()
+    return sum(1 for h in te_hashes if h in tr_hashes)
+
+
+try:
+    import pandas as _pd
+    import sklearn.model_selection as _ms
+
+    _orig_tts = _ms.train_test_split
+
+    def _wrapped_tts(*arrays, **kwargs):
+        res = _orig_tts(*arrays, **kwargs)
+        _LEAKCHECK_STATS["split_calls"] += 1
+        try:
+            if isinstance(res, (list, tuple)) and len(res) >= 2:
+                if isinstance(res[0], _pd.DataFrame):
+                    for col in res[0].columns:
+                        col_str = str(col)
+                        if col_str not in _LEAKCHECK_STATS["feature_columns"]:
+                            _LEAKCHECK_STATS["feature_columns"].append(col_str)
+                else:
+                    _LEAKCHECK_STATS["unknown_feature_columns"] = True
+                overlap = _count_overlap(res)
+                if overlap > _LEAKCHECK_STATS["max_train_test_overlap"]:
+                    _LEAKCHECK_STATS["max_train_test_overlap"] = overlap
+        except Exception:
+            pass
+        return res
+
+    _ms.train_test_split = _wrapped_tts
+except Exception:
+    pass
+
+
+def _emit_stats():
+    sys.stderr.write("\n__LEAKCHECK_RUNTIME__:" + json.dumps(_LEAKCHECK_STATS) + "\n")
+
+
+atexit.register(_emit_stats)
+
+runpy.run_path(sys.argv[1], run_name="__main__")
+'''
+
 
 def check_code_safety(source: str) -> list[str]:
     """Inspect Python source with AST and return any safety violations."""
@@ -116,12 +198,37 @@ def build_safe_env() -> dict[str, str]:
     return {key: os.environ[key] for key in safe_keys if key in os.environ}
 
 
-def _execute_file(script_path: Path, timeout: int) -> dict:
+def _extract_runtime_inspection(raw_stderr: str) -> tuple[str, dict | None]:
+    """Parse and strip the internal runtime inspection payload from stderr."""
+    inspection: dict | None = None
+    kept_lines: list[str] = []
+    for line in raw_stderr.splitlines():
+        if line.startswith(RUNTIME_SENTINEL):
+            payload = line[len(RUNTIME_SENTINEL) :].strip()
+            try:
+                inspection = json.loads(payload)
+            except json.JSONDecodeError:
+                inspection = None
+        else:
+            kept_lines.append(line)
+    return "\n".join(kept_lines), inspection
+
+
+def _execute_file(
+    script_path: Path,
+    timeout: int,
+    harness_path: Path | None = None,
+) -> dict:
     """Run a verified Python file using the active .venv interpreter."""
+    cmd = (
+        [sys.executable, str(harness_path), str(script_path)]
+        if harness_path is not None
+        else [sys.executable, str(script_path)]
+    )
     start = time.perf_counter()
     try:
         proc = subprocess.run(
-            [sys.executable, str(script_path)],
+            cmd,
             cwd=PROJECT_ROOT,
             capture_output=True,
             text=True,
@@ -138,10 +245,11 @@ def _execute_file(script_path: Path, timeout: int) -> dict:
         }
 
     runtime = round(time.perf_counter() - start, 2)
+    clean_stderr, runtime_inspection = _extract_runtime_inspection(proc.stderr)
     stdout = proc.stdout[:2000].strip()
-    stderr = proc.stderr[:2000].strip()
+    stderr = clean_stderr[:2000].strip()
 
-    return {
+    result = {
         "ok": proc.returncode == 0,
         "blocked_by_safety": False,
         "timed_out": False,
@@ -151,7 +259,9 @@ def _execute_file(script_path: Path, timeout: int) -> dict:
         "stdout": stdout,
         "stderr": stderr,
     }
-
+    if runtime_inspection is not None:
+        result["runtime_inspection"] = runtime_inspection
+    return result
 
 def run_existing_script(file_path: str, timeout: int = 15) -> dict:
     """Safely execute an existing .py script inside the project folder."""
@@ -175,7 +285,9 @@ def run_existing_script(file_path: str, timeout: int = 15) -> dict:
     return _execute_file(resolved, timeout=timeout)
 
 
-def run_candidate_code(code: str, timeout: int = 15) -> dict:
+def run_candidate_code(
+    code: str, timeout: int = 15, inspect_splits: bool = False
+) -> dict:
     """Safely run proposed fixed Python code in a disposable temp folder."""
     violations = check_code_safety(code)
     if violations:
@@ -188,7 +300,11 @@ def run_candidate_code(code: str, timeout: int = 15) -> dict:
     with tempfile.TemporaryDirectory(prefix="leakcheck_") as tmpdir:
         temp_script = Path(tmpdir) / "candidate_fix.py"
         temp_script.write_text(code, encoding="utf-8")
-        return _execute_file(temp_script, timeout=timeout)
+        harness_path = None
+        if inspect_splits:
+            harness_path = Path(tmpdir) / "_leakcheck_harness.py"
+            harness_path.write_text(_SPLIT_INSPECTOR_HARNESS, encoding="utf-8")
+        return _execute_file(temp_script, timeout=timeout, harness_path=harness_path)
 
 
 if __name__ == "__main__":

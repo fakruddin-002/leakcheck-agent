@@ -8,7 +8,7 @@ import pytest
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from agent import derive_verdict, resolve_safe_path
+from agent import derive_verdict, resolve_safe_path, tool_verify_fixed_code
 from ast_scanner import scan_script
 from data_scanner import scan_csv
 from script_runner import (
@@ -189,3 +189,205 @@ def test_derive_verdict_logic():
     # Confirmed AST finding -> Confirmed Leakage
     confirmed_ast = {"train_test_split_line": 10, "csv_files_referenced": [], "findings": [{"issue_type": "preprocessing_before_split"}]}
     assert derive_verdict(confirmed_ast, []) == "Confirmed Leakage"
+
+    # --- 5. Fix Verification Tests (Fix 2) ---
+def _make_duplicate_bug_script(extra_line: str = "") -> str:
+    return (
+        "import pandas as pd\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.metrics import accuracy_score, f1_score\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "rows = [{'f1': i % 4, 'f2': i % 2, 'target': i % 2} for i in range(40)]\n"
+        "df = pd.DataFrame(rows)\n"
+        f"{extra_line}"
+        "X = df[['f1', 'f2']]\n"
+        "y = df['target']\n"
+        "X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.3, random_state=42)\n"
+        "clf = LogisticRegression().fit(X_train, y_train)\n"
+        "preds = clf.predict(X_test)\n"
+        "print(f'Accuracy Score: {accuracy_score(y_test, preds):.4f}')\n"
+        "print(f'F1 Score: {f1_score(y_test, preds):.4f}')\n"
+    )
+
+
+def test_verify_rejects_print_hi():
+    res = tool_verify_fixed_code("print('hi')")
+    assert res["fix_verified"] is False
+
+
+def test_verify_rejects_metrics_without_ml_split():
+    res = tool_verify_fixed_code("print('Test Accuracy: 0.9900')")
+    assert res["fix_verified"] is False
+
+
+def test_verify_rejects_unchanged_duplicate_bug():
+    buggy = _make_duplicate_bug_script()
+    csv_results = [
+        {
+            "findings": [
+                {
+                    "issue_type": "duplicate_rows_in_dataset",
+                    "confidence": "Confirmed",
+                    "location": "data.csv",
+                }
+            ]
+        }
+    ]
+    res = tool_verify_fixed_code(
+        buggy,
+        original_code=buggy,
+        original_csv_results=csv_results,
+    )
+    assert res["fix_verified"] is False
+
+
+def test_verify_rejects_unassigned_drop_duplicates():
+    orig = _make_duplicate_bug_script()
+    fake_fix = _make_duplicate_bug_script("df.drop_duplicates()\n")
+    csv_results = [
+        {
+            "findings": [
+                {
+                    "issue_type": "duplicate_rows_in_dataset",
+                    "confidence": "Confirmed",
+                    "location": "data.csv",
+                }
+            ]
+        }
+    ]
+    res = tool_verify_fixed_code(
+        fake_fix,
+        original_code=orig,
+        original_csv_results=csv_results,
+    )
+    assert res["fix_verified"] is False
+
+
+def test_verify_rejects_imbalanced_accuracy_only():
+    script = (
+        "import pandas as pd\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.metrics import accuracy_score\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "rows = [{'f1': i, 'target': 0} for i in range(48)]\n"
+        "rows += [{'f1': i + 50, 'target': 1} for i in range(12)]\n"
+        "df = pd.DataFrame(rows)\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(df[['f1']], df['target'], test_size=0.25, random_state=42)\n"
+        "preds = LogisticRegression().fit(X_tr, y_tr).predict(X_te)\n"
+        "print(f'Test Accuracy: {accuracy_score(y_te, preds):.4f}')\n"
+    )
+    csv_results = [
+        {
+            "findings": [
+                {
+                    "issue_type": "imbalanced_target",
+                    "confidence": "Confirmed",
+                    "location": "target",
+                }
+            ]
+        }
+    ]
+    res = tool_verify_fixed_code(
+        script,
+        original_code=script + "# original\n",
+        original_csv_results=csv_results,
+    )
+    assert res["fix_verified"] is False
+
+
+def test_verify_rejects_suspected_column_still_in_features():
+    orig = (
+        "import pandas as pd\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.metrics import accuracy_score\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "rows = [{'f1': i, 'leak_col': i % 2, 'target': i % 2} for i in range(40)]\n"
+        "df = pd.DataFrame(rows)\n"
+        "X = df[['f1', 'leak_col']]\n"
+        "y = df['target']\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, random_state=42)\n"
+        "preds = LogisticRegression().fit(X_tr, y_tr).predict(X_te)\n"
+        "print(f'Test Accuracy: {accuracy_score(y_te, preds):.4f}')\n"
+    )
+    tweaked = orig + "# comment only, leak_col still used\n"
+    csv_results = [
+        {
+            "findings": [
+                {
+                    "issue_type": "suspected_target_leakage_column",
+                    "confidence": "Suspected",
+                    "column": "leak_col",
+                    "location": "leak_col",
+                }
+            ]
+        }
+    ]
+    res = tool_verify_fixed_code(
+        tweaked,
+        original_code=orig,
+        original_csv_results=csv_results,
+    )
+    assert res["fix_verified"] is False
+
+
+def test_verify_accepts_properly_fixed_combo_script():
+    orig = (
+        "import pandas as pd\n"
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.metrics import accuracy_score\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "rows = [{'f1': i, 'leak_col': 0, 'target': 0} for i in range(48)]\n"
+        "rows += [{'f1': i + 50, 'leak_col': 1, 'target': 1} for i in range(12)]\n"
+        "rows += rows[:10]\n"
+        "df = pd.DataFrame(rows)\n"
+        "X = StandardScaler().fit_transform(df[['f1', 'leak_col']])\n"
+        "y = df['target']\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, random_state=42)\n"
+        "preds = LogisticRegression().fit(X_tr, y_tr).predict(X_te)\n"
+        "print(f'Test Accuracy: {accuracy_score(y_te, preds):.4f}')\n"
+    )
+    fixed = (
+        "import pandas as pd\n"
+        "from sklearn.pipeline import Pipeline\n"
+        "from sklearn.preprocessing import StandardScaler\n"
+        "from sklearn.linear_model import LogisticRegression\n"
+        "from sklearn.metrics import accuracy_score, f1_score, roc_auc_score\n"
+        "from sklearn.model_selection import train_test_split\n"
+        "rows = [{'f1': i, 'leak_col': 0, 'target': 0} for i in range(48)]\n"
+        "rows += [{'f1': i + 50, 'leak_col': 1, 'target': 1} for i in range(12)]\n"
+        "rows += rows[:10]\n"
+        "df = pd.DataFrame(rows).drop_duplicates()\n"
+        "if 'leak_col' in df.columns:\n"
+        "    df = df.drop(columns=['leak_col'])\n"
+        "X = df[['f1']]\n"
+        "y = df['target']\n"
+        "X_tr, X_te, y_tr, y_te = train_test_split(X, y, test_size=0.25, random_state=42, stratify=y)\n"
+        "pipe = Pipeline([('scaler', StandardScaler()), ('clf', LogisticRegression())])\n"
+        "pipe.fit(X_tr, y_tr)\n"
+        "preds = pipe.predict(X_te)\n"
+        "probs = pipe.predict_proba(X_te)[:, 1]\n"
+        "print(f'Accuracy Score: {accuracy_score(y_te, preds):.4f}')\n"
+        "print(f'F1 Score: {f1_score(y_te, preds):.4f}')\n"
+        "print(f'ROC AUC Score: {roc_auc_score(y_te, probs):.4f}')\n"
+    )
+    csv_results = [
+        {
+            "findings": [
+                {"issue_type": "duplicate_rows_in_dataset", "confidence": "Confirmed", "location": "data.csv"},
+                {"issue_type": "imbalanced_target", "confidence": "Confirmed", "location": "target"},
+                {
+                    "issue_type": "suspected_target_leakage_column",
+                    "confidence": "Suspected",
+                    "column": "leak_col",
+                    "location": "leak_col",
+                },
+            ]
+        }
+    ]
+    res = tool_verify_fixed_code(
+        fixed,
+        original_code=orig,
+        original_csv_results=csv_results,
+    )
+    assert res["fix_verified"] is True

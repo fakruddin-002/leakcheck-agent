@@ -1,3 +1,4 @@
+import ast
 import json
 import os
 import sys
@@ -124,13 +125,77 @@ def tool_run_original_script(file_path: str) -> dict:
     return run_existing_script(file_path, timeout=15)
 
 
-def tool_verify_fixed_code(fixed_code: str) -> dict:
-    """Safely run proposed fixed code AND verify it passes the AST leakage scan."""
-    exec_result = run_candidate_code(fixed_code, timeout=15)
+IMBALANCE_APPROPRIATE_METRICS = {
+    "f1_score",
+    "roc_auc_score",
+    "average_precision_score",
+    "balanced_accuracy_score",
+    "precision_score",
+    "recall_score",
+    "classification_report",
+}
+
+IMBALANCE_METRIC_KEYWORDS = (
+    "f1",
+    "roc",
+    "auc",
+    "precision",
+    "recall",
+    "balanced",
+    "pr_",
+    "pr-",
+)
+
+
+def _normalize_code_ast(source: str) -> str:
+    """Normalize Python code via AST dump so comment-only edits do not count as fixes."""
+    try:
+        return ast.dump(ast.parse(source), include_attributes=False)
+    except SyntaxError:
+        return source.strip()
+
+
+def _column_explicitly_dropped(source: str, col_name: str) -> bool:
+    """Fallback AST check when split features are converted to a NumPy array."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "drop"
+        ):
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Constant) and sub.value == col_name:
+                    return True
+    return False
+
+
+def tool_verify_fixed_code(
+    fixed_code: str,
+    original_code: str | None = None,
+    original_ast_result: dict | None = None,
+    original_csv_results: list[dict] | None = None,
+) -> dict:
+    """Run proposed fixed code and verify execution, metrics, and resolution of findings."""
+    if not isinstance(fixed_code, str) or not fixed_code.strip():
+        return {
+            "execution": None,
+            "ast_recheck": None,
+            "verification_failures": ["Fixed code is empty or not a string."],
+            "fix_verified": False,
+        }
+
+    exec_result = run_candidate_code(fixed_code, timeout=15, inspect_splits=True)
     if not exec_result.get("ok"):
         return {
             "execution": exec_result,
             "ast_recheck": None,
+            "verification_failures": [
+                "Fixed script failed to execute cleanly (non-zero exit, timeout, or safety block)."
+            ],
             "fix_verified": False,
         }
 
@@ -141,11 +206,88 @@ def tool_verify_fixed_code(fixed_code: str) -> dict:
         tmp.flush()
         ast_recheck = scan_script(tmp.name)
 
-    verified = exec_result["ok"] and not ast_recheck["leakage_found"]
+    failures: list[str] = []
+    parsed_metrics = exec_result.get("parsed_metrics") or {}
+    runtime_info = exec_result.get("runtime_inspection") or {}
+
+    if not parsed_metrics:
+        failures.append("Fixed script did not print any parseable numeric evaluation metrics.")
+
+    if ast_recheck.get("train_test_split_line") is None or runtime_info.get("split_calls", 0) < 1:
+        failures.append("Fixed script did not execute a train_test_split() evaluation pipeline.")
+
+    if ast_recheck.get("leakage_found"):
+        failures.append("Fixed script still has AST-detected code leakage.")
+
+    # Collect original findings from both AST and CSV scanners
+    orig_findings: list[dict] = []
+    if original_ast_result and not original_ast_result.get("error"):
+        orig_findings.extend(original_ast_result.get("findings", []))
+        orig_csvs = set(original_ast_result.get("csv_files_referenced", []))
+        fixed_csvs = set(ast_recheck.get("csv_files_referenced", []))
+        missing_csvs = orig_csvs - fixed_csvs
+        if missing_csvs:
+            failures.append(
+                f"Fixed script dropped original dataset reference(s): {sorted(missing_csvs)}."
+            )
+
+    for csv_res in original_csv_results or []:
+        if not csv_res.get("error"):
+            orig_findings.extend(csv_res.get("findings", []))
+
+    if original_code is not None and orig_findings:
+        if _normalize_code_ast(fixed_code) == _normalize_code_ast(original_code):
+            failures.append("Fixed script is functionally identical to the original buggy script.")
+
+    # Verify each original CSV/domain finding is actually resolved
+    issue_types = {f.get("issue_type") for f in orig_findings}
+
+    if "duplicate_rows_in_dataset" in issue_types:
+        overlap = runtime_info.get("max_train_test_overlap", 0)
+        if overlap > 0:
+            failures.append(
+                f"Duplicate rows still leak across train and test splits ({overlap} overlapping test rows). "
+                "Assign df = df.drop_duplicates() before train_test_split()."
+            )
+
+    for finding in orig_findings:
+        if finding.get("issue_type") == "suspected_target_leakage_column":
+            col = finding.get("column") or finding.get("location")
+            if not col:
+                continue
+            feature_cols = runtime_info.get("feature_columns") or []
+            if (
+                not runtime_info.get("unknown_feature_columns")
+                and runtime_info.get("split_calls", 0) > 0
+            ):
+                if col in feature_cols:
+                    failures.append(
+                        f"Suspected leakage column '{col}' is still present in the feature matrix passed to train_test_split()."
+                    )
+            elif not _column_explicitly_dropped(fixed_code, col):
+                failures.append(
+                    f"Could not verify removal of suspected leakage column '{col}' from features."
+                )
+
+    if "imbalanced_target" in issue_types:
+        used_metrics = set(ast_recheck.get("metrics_used", []))
+        has_imbalance_fn = bool(used_metrics & IMBALANCE_APPROPRIATE_METRICS)
+        printed_names = [name.lower() for name in parsed_metrics]
+        has_imbalance_print = "classification_report" in used_metrics or any(
+            any(kw in name for kw in IMBALANCE_METRIC_KEYWORDS)
+            for name in printed_names
+        )
+        if not (has_imbalance_fn and has_imbalance_print):
+            failures.append(
+                "Imbalanced target requires computing and printing an imbalance-appropriate metric "
+                "(e.g., F1 Score, ROC AUC, Precision, Recall, or Balanced Accuracy)."
+            )
+
     return {
         "execution": exec_result,
         "ast_recheck": ast_recheck,
-        "fix_verified": verified,
+        "verification_failures": failures,
+        "fix_verified": len(failures) == 0,
     }
 
 
@@ -254,17 +396,17 @@ Follow this workflow (call independent tools together in the same turn whenever 
 2. If either returns an error OR scan_script_ast shows train_test_split_line=null and csv_files_referenced=[], stop immediately and set verdict='Cannot Verify' with findings=[].
 3. Next, call run_original_script (and scan_csv_data in the same turn if csv_files_referenced is non-empty).
 4. If ANY confirmed or suspected issue is returned by scan_script_ast or scan_csv_data:
-   - Write a complete fixed version of the script that:
-     a) Removes exact duplicate rows (df.drop_duplicates()) before splitting if duplicates were found.
+  - Write a complete fixed version of the script that:
+     a) Removes exact duplicate rows (df = df.drop_duplicates()) before splitting if duplicates were found.
      b) Drops suspected target-leaking columns ONLY as an experimental check (and clearly note in summary that human review is required).
      c) Splits with train_test_split(..., stratify=y) BEFORE any preprocessing or resampling.
      d) Wraps scalers/imputers inside sklearn.pipeline.Pipeline. For SMOTE/resamplers, either call fit_resample(X_train, y_train) AFTER train_test_split or use imblearn.pipeline.Pipeline (never put SMOTE inside sklearn.pipeline.Pipeline).
      e) Prints clear 'Metric Name: 0.1234' lines — including F1 Score and ROC AUC if the target is imbalanced.
-   - Call verify_fixed_code with your fixed script. If it returns an error or AST leakage, revise and retry once.
+  - Call verify_fixed_code with your fixed script. If it returns an error, AST leakage, or verification_failures, revise and retry once.
 5. Strict schema & truth rules:
-   - Report ONLY issues explicitly returned by scan_script_ast and scan_csv_data, using their exact issue_type names. Never invent extra issue types.
-   - Set confidence='Suspected' for suspected_target_leakage_column and 'Confirmed' for all other issue types.
-   - Never invent metric numbers or line numbers; copy them strictly from tool outputs."""
+  - Report ONLY issues explicitly returned by scan_script_ast and scan_csv_data, using their exact issue_type names. Never invent extra issue types.
+  - Set confidence='Suspected' for suspected_target_leakage_column and 'Confirmed' for all other issue types.
+  - Never invent metric numbers or line numbers; copy them strictly from tool outputs."""
 
 
 def build_client() -> genai.Client:
@@ -323,7 +465,8 @@ def summarize_tool_output(name: str, output: dict) -> str:
         return f"ok={output.get('ok')}, metrics={output.get('parsed_metrics')}"
     if name == "verify_fixed_code":
         metrics = (output.get("execution") or {}).get("parsed_metrics")
-        return f"fix_verified={output.get('fix_verified')}, metrics={metrics}"
+        failures = output.get("verification_failures") or []
+        return f"fix_verified={output.get('fix_verified')}, metrics={metrics}, failures={len(failures)}"
     return "done"
 
 
@@ -343,6 +486,10 @@ def audit_file(file_path: str) -> AuditReport:
     after_metrics: dict[str, float] = {}
     fix_verified = False
     fixed_code = ""
+    try:
+        original_code: str | None = resolve_safe_path(file_path, ".py").read_text(encoding="utf-8")
+    except Exception:
+        original_code = None
 
     print(f"[Start] Auditing '{file_path}' with {model_name}...", flush=True)
     t0 = time.perf_counter()
@@ -372,6 +519,23 @@ def audit_file(file_path: str) -> AuditReport:
             tool_fn = TOOL_REGISTRY.get(step.name)
             if tool_fn is None:
                 output = {"error": f"Unknown tool: {step.name}"}
+            elif step.name == "verify_fixed_code":
+                # Ensure any referenced CSVs are scanned before verifying a fix
+                if ast_result and not ast_result.get("error"):
+                    for csv_ref in ast_result.get("csv_files_referenced", []):
+                        if csv_ref not in scanned_csvs:
+                            csv_results.append(tool_scan_csv_data(csv_ref))
+                            scanned_csvs.add(csv_ref)
+                            if "scan_csv_data" not in used_tools:
+                                used_tools.append("scan_csv_data")
+                output = tool_verify_fixed_code(
+                    fixed_code=args.get("fixed_code", ""),
+                    original_code=original_code,
+                    original_ast_result=ast_result,
+                    original_csv_results=csv_results,
+                )
+                if step.name not in used_tools:
+                    used_tools.append(step.name)
             else:
                 output = tool_fn(**args)
                 if step.name not in used_tools:
