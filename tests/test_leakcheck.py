@@ -1057,3 +1057,102 @@ def test_data_scanner_deterministic_target_and_malformed_csv(tmp_path: Path):
     empty.write_text("", encoding="utf-8")
     res_empty = scan_csv(str(empty))
     assert "error" in res_empty
+
+# --- 9. Execution Runner Hardening Tests (Fix 1) ---
+def test_safety_gate_blocks_indirect_builtin_and_dunder_escape():
+    payloads = [
+        "f = open\nf('.env')\n",
+        "x = ().__class__.__base__.__subclasses__()\n",
+        "import random\nrandom._os.system('echo hi')\n",
+        "getattr(__builtins__, 'open')('.env')\n",
+    ]
+    for code in payloads:
+        violations = check_code_safety(code)
+        assert violations, f"Expected safety block for:\n{code}"
+
+
+def test_safety_gate_blocks_extra_io_and_write_methods():
+    payloads = [
+        "import pandas as pd\npd.DataFrame({'a': [1]}).to_html('out.html')\n",
+        "import numpy as np\nnp.savetxt('out.txt', [1, 2])\n",
+        "import pandas as pd\npd.read_pickle('evil.pkl')\n",
+    ]
+    for code in payloads:
+        violations = check_code_safety(code)
+        assert violations, f"Expected safety block for:\n{code}"
+
+
+def test_safety_gate_blocks_non_csv_and_url_read_csv():
+    payloads = [
+        "import pandas as pd\npd.read_csv('.env')\n",
+        "import pandas as pd\npd.read_csv('https://example.com/data.csv')\n",
+        "import pandas as pd\npd.read_csv('../secret.csv')\n",
+    ]
+    for code in payloads:
+        violations = check_code_safety(code)
+        assert violations, f"Expected safety block for:\n{code}"
+
+
+def test_safety_gate_allows_legitimate_sklearn_trailing_underscore_attrs():
+    code = (
+        "from sklearn.linear_model import LogisticRegression\n"
+        "clf = LogisticRegression().fit([[0], [1]], [0, 1])\n"
+        "print(f'Coef: {float(clf.coef_[0][0]):.4f}')\n"
+    )
+    assert check_code_safety(code) == []
+
+
+def test_runner_isolates_cwd_and_blocks_dynamic_env_read(tmp_path: Path, monkeypatch):
+    import script_runner
+
+    monkeypatch.setattr(script_runner, "PROJECT_ROOT", tmp_path.resolve())
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=super_secret_123\n", encoding="utf-8")
+
+    code = (
+        "import pandas as pd\n"
+        "secret_file = '.' + 'env'\n"
+        "df = pd.read_csv(secret_file)\n"
+        "print(df.to_string())\n"
+    )
+    res = script_runner.run_candidate_code(code, timeout=5)
+    assert res["ok"] is False
+    assert "super_secret_123" not in (res.get("stdout", "") + res.get("stderr", ""))
+
+
+def test_runner_blocks_dynamic_url_read_csv_at_runtime():
+    code = (
+        "import pandas as pd\n"
+        "url = 'ht' + 'tps://example.com/data.csv'\n"
+        "df = pd.read_csv(url)\n"
+        "print(len(df))\n"
+    )
+    res = run_candidate_code(code, timeout=5)
+    assert res["ok"] is False
+    assert "blocked" in res.get("stderr", "").lower()
+
+
+def test_runner_stages_valid_project_csv_in_isolated_cwd(tmp_path: Path, monkeypatch):
+    import script_runner
+
+    monkeypatch.setattr(script_runner, "PROJECT_ROOT", tmp_path.resolve())
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "sample.csv").write_text("f1,target\n1,0\n2,1\n3,0\n4,1\n", encoding="utf-8")
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=hidden_value\n", encoding="utf-8")
+
+    code = (
+        "import pandas as pd\n"
+        "df = pd.read_csv('data/sample.csv')\n"
+        "print(f'Row Count: {len(df):.1f}')\n"
+    )
+    res = script_runner.run_candidate_code(code, timeout=5)
+    assert res["ok"] is True
+    assert res["parsed_metrics"] == {"Row Count": 4.0}
+    assert res["isolated_cwd"] is True
+
+
+def test_runner_timeout_kills_process_group_cleanly():
+    res = run_candidate_code("while True:\n    pass\n", timeout=1)
+    assert res["ok"] is False
+    assert res["timed_out"] is True
+    assert res["runtime_seconds"] < 4.0
