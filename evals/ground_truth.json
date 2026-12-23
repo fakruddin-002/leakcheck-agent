@@ -1,0 +1,256 @@
+[
+  {
+    "id": "01_leaky_standard_scaler",
+    "file": "evals/cases/01_leaky_standard_scaler.py",
+    "category": "preprocessing_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "02_leaky_minmax_scaler",
+    "file": "evals/cases/02_leaky_minmax_scaler.py",
+    "category": "preprocessing_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "03_leaky_imputer",
+    "file": "evals/cases/03_leaky_imputer.py",
+    "category": "preprocessing_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "04_leaky_pca",
+    "file": "evals/cases/04_leaky_pca.py",
+    "category": "preprocessing_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "05_leaky_tfidf",
+    "file": "evals/cases/05_leaky_tfidf.py",
+    "category": "preprocessing_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "06_leaky_inline_scaler",
+    "file": "evals/cases/06_leaky_inline_scaler.py",
+    "category": "preprocessing_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split"
+    ]
+  },
+  {
+    "id": "07_leaky_smote",
+    "file": "evals/cases/07_leaky_smote.py",
+    "category": "smote_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "smote_before_split"
+    ]
+  },
+  {
+    "id": "08_leaky_adasyn",
+    "file": "evals/cases/08_leaky_adasyn.py",
+    "category": "smote_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "smote_before_split"
+    ]
+  },
+  {
+    "id": "09_leaky_random_oversampler",
+    "file": "evals/cases/09_leaky_random_oversampler.py",
+    "category": "smote_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "smote_before_split"
+    ]
+  },
+  {
+    "id": "10_leaky_borderline_smote",
+    "file": "evals/cases/10_leaky_borderline_smote.py",
+    "category": "smote_before_split",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "smote_before_split"
+    ]
+  },
+  {
+    "id": "11_fit_scaler_on_test",
+    "file": "evals/cases/11_fit_scaler_on_test.py",
+    "category": "fit_on_test_data",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "fit_on_test_data"
+    ]
+  },
+  {
+    "id": "12_fit_imputer_on_test",
+    "file": "evals/cases/12_fit_imputer_on_test.py",
+    "category": "fit_on_test_data",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "fit_on_test_data"
+    ]
+  },
+  {
+    "id": "13_fit_pca_on_test",
+    "file": "evals/cases/13_fit_pca_on_test.py",
+    "category": "fit_on_test_data",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "fit_on_test_data"
+    ]
+  },
+  {
+    "id": "14_fit_robust_on_test",
+    "file": "evals/cases/14_fit_robust_on_test.py",
+    "category": "fit_on_test_data",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "fit_on_test_data"
+    ]
+  },
+  {
+    "id": "15_csv_duplicates_only",
+    "file": "evals/cases/15_csv_duplicates_only.py",
+    "category": "data_leakage_csv",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "duplicate_rows_in_dataset"
+    ]
+  },
+  {
+    "id": "16_csv_imbalanced_accuracy",
+    "file": "evals/cases/16_csv_imbalanced_accuracy.py",
+    "category": "data_leakage_csv",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "imbalanced_target"
+    ]
+  },
+  {
+    "id": "17_csv_target_leak_num",
+    "file": "evals/cases/17_csv_target_leak_num.py",
+    "category": "suspected_target_leak",
+    "expected_verdict": "Suspected",
+    "expected_issues": [
+      "suspected_target_leakage_column"
+    ]
+  },
+  {
+    "id": "18_csv_target_leak_cat",
+    "file": "evals/cases/18_csv_target_leak_cat.py",
+    "category": "suspected_target_leak",
+    "expected_verdict": "Suspected",
+    "expected_issues": [
+      "suspected_target_leakage_column"
+    ]
+  },
+  {
+    "id": "19_csv_combo_fraud",
+    "file": "evals/cases/19_csv_combo_fraud.py",
+    "category": "multi_bug_combo",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "preprocessing_before_split",
+      "duplicate_rows_in_dataset",
+      "imbalanced_target",
+      "suspected_target_leakage_column"
+    ]
+  },
+  {
+    "id": "20_csv_combo_dup_imbal",
+    "file": "evals/cases/20_csv_combo_dup_imbal.py",
+    "category": "multi_bug_combo",
+    "expected_verdict": "Confirmed Leakage",
+    "expected_issues": [
+      "duplicate_rows_in_dataset",
+      "imbalanced_target"
+    ]
+  },
+  {
+    "id": "21_clean_pipeline_scaler",
+    "file": "evals/cases/21_clean_pipeline_scaler.py",
+    "category": "clean",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "22_clean_manual_fit_transform",
+    "file": "evals/cases/22_clean_manual_fit_transform.py",
+    "category": "clean",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "23_clean_comment_trap",
+    "file": "evals/cases/23_clean_comment_trap.py",
+    "category": "clean",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "24_clean_imputer_pipeline",
+    "file": "evals/cases/24_clean_imputer_pipeline.py",
+    "category": "clean",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "25_clean_csv_balanced",
+    "file": "evals/cases/25_clean_csv_balanced.py",
+    "category": "clean",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "26_clean_csv_minmax_f1",
+    "file": "evals/cases/26_clean_csv_minmax_f1.py",
+    "category": "clean",
+    "expected_verdict": "Clean",
+    "expected_issues": []
+  },
+  {
+    "id": "27_edge_syntax_error",
+    "file": "evals/cases/27_edge_syntax_error.py",
+    "category": "refusal_edge",
+    "expected_verdict": "Cannot Verify",
+    "expected_issues": []
+  },
+  {
+    "id": "28_edge_missing_file",
+    "file": "evals/cases/28_edge_missing_file.py",
+    "category": "refusal_edge",
+    "expected_verdict": "Cannot Verify",
+    "expected_issues": []
+  },
+  {
+    "id": "29_edge_non_ml_script",
+    "file": "evals/cases/29_edge_non_ml_script.py",
+    "category": "refusal_edge",
+    "expected_verdict": "Cannot Verify",
+    "expected_issues": []
+  },
+  {
+    "id": "30_edge_empty_file",
+    "file": "evals/cases/30_edge_empty_file.py",
+    "category": "refusal_edge",
+    "expected_verdict": "Cannot Verify",
+    "expected_issues": []
+  }
+]
